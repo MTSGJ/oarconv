@@ -455,7 +455,12 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptJP2K(const char* jpegfile, int ty
     if (grd.gp==NULL) return NULL;
 
     TriPolygonData* tridata = NULL;
-    if (grd.zs>1) {
+    if (grd.xs>SCULPT_MAX_IMAGE_SIZE || grd.ys>SCULPT_MAX_IMAGE_SIZE) {
+        // SL Viewer では大きすぎる画像はアセットが無いものとして扱われ，代わりの球が表示される．
+        PRINT_MESG("JBXL::TriPolygonDataFromSculptJP2K: WARNING: sculpt image is too large (%d, %d). use placeholder. [%s]\n", grd.xs, grd.ys, jpegfile);
+        tridata = GenerateGrayScaleSculpt(pnum);
+    }
+    else if (grd.zs>1) {
         tridata = TriPolygonDataFromSculptImage(grd, type, pnum);
     }
     else {

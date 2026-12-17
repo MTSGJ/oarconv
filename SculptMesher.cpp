@@ -10,6 +10,7 @@
 @sa http://wiki.secondlife.com/wiki/Sculpted_Prims:_Technical_Explanation
 @sa OpenSim/Region/Physics/Meshing/SculptMesh.cs
 @sa Viewer_Source: indra\llmath\llvolume.cpp: sculptGenerateMapVertices()
+@sa Viewer_Source: indra\newview\llviewertexture.cpp, indra\newview\llvovolume.cpp
 */
 
 
@@ -49,6 +50,37 @@
   * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
   * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   */
+
+/*
+ * The sampling of the sculpt map (SculptMesh::Image2Coords(), SculptMesh::GetSculptResolution())
+ * and the stitching of the normals (SculptMesh::ComputeTriNormals()) are ported from
+ * Second Life Viewer Source Code: indra/llmath/llvolume.cpp
+ *   (sculpt_calc_mesh_resolution(), LLVolume::sculptGenerateMapVertices(),
+ *    LLProfile::genNGon(), LLPath::genNGon(), LLVolumeFace::createSide())
+ * and the handling of large sculpt maps (full resolution up to MAX_IMAGE_SIZE, placeholder above it)
+ * follows indra/newview/llviewertexture.cpp, indra/newview/llvovolume.cpp, indra/llimage/llimage.h
+ *
+ * $LicenseInfo:firstyear=2002&license=viewerlgpl$
+ * Second Life Viewer Source Code
+ * Copyright (C) 2010, Linden Research, Inc.
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation;
+ * version 2.1 of the License only.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ *
+ * Linden Research, Inc., 945 Battery Street, San Francisco, CA  94111  USA
+ * $/LicenseInfo$
+ */
 
 #include "SculptMesher.h"
 
