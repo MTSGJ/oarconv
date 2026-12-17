@@ -757,9 +757,13 @@ void  OARTool::ReadTerrainData(void)
 {
     if (terrainNum==0) return;
     // TerrainTool は仮想関数を持つので，確保した領域に placement new で構築する（代入では vptr が設定されない）．
-    // 構築しなかった領域は 0 のまま（clear_terrain() の free() は 0 の領域に対しても安全）．
+    // 構築した要素の数を最後に terrainNum とし，clear_terrain(), GenerateTerrainDataFile() などは構築した要素だけを操作する．
     terrain = (TerrainTool*)malloc(terrainNum*sizeof(TerrainTool));
-    if (terrain==NULL) return;
+    if (terrain==NULL) {
+        PRINT_MESG("OARTool::ReadTerrainData: ERROR: no more memory! (%d)\n", terrainNum);
+        terrainNum = 0;
+        return;
+    }
     memset(terrain, 0, terrainNum*sizeof(TerrainTool));
 
     int count  = 0;
@@ -793,7 +797,14 @@ void  OARTool::ReadTerrainData(void)
         }
     }
 
-    if (count>0) waterHeight = terrain[0].water_height();
+    terrainNum = count;     // 構築した要素の数
+    if (count>0) {
+        waterHeight = terrain[0].water_height();
+    }
+    else {
+        ::free(terrain);
+        terrain = NULL;
+    }
 }
 
 
@@ -803,7 +814,7 @@ void  OARTool::ReadTerrainData(void)
 
 int  OARTool::GenerateTerrainDataFile(void)
 {
-    if (terrainNum==0) return 0;
+    if (terrain==NULL || terrainNum<=0) return 0;
     PRINT_MESG("GenerateTerrainSolid: converting terrain datafile file (%d)\n", dataFormat);
 
     Buffer tex_path = dup_Buffer(pathTRR);

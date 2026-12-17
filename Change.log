@@ -19,6 +19,8 @@
     fix glTF skins of shells without weights or without shared joints (JunkBox_Lib)
     fix use-after-free in glb output with textures (JunkBox_Lib)
     do not embed missing texture files in glb output (about 4GB of zeros were written for each) (JunkBox_Lib)
+    check the total size of glb output, use a relative uri for textures not embedded, and check memory allocation (JunkBox_Lib)
+    operate only on the constructed elements of the terrain array (fewer settings files than terrains, allocation failure)
     fix memory problems found by ASan/UBSan (construct TerrainTool, PrimBaseShape and mesh domain arrays in place, free joint tips with the matching allocator, initialize noOffset of TerrainTool, read TextureEntry and ExtraParams without unaligned access)
     do not read outside the data of broken TextureEntry and ExtraParams (truncated data, face bit fields over 32 bits, invalid lengths)
 
