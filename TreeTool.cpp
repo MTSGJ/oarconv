@@ -9,6 +9,9 @@
 
 #include "TreeTool.h"
 
+#include <random>
+#include <cctype>
+
 
 using namespace jbxl;
 
@@ -262,6 +265,40 @@ MeshObjectData*  TreeTool::GenerateTree(PrimBaseShape pbs, int ndiv)
 }
 
 
+//
+// 草の配置用の乱数．オブジェクトの UUID から初期値を決めるので，変換するたびに同じ配置になる．
+// std::mt19937 の出力列は規格で決まっているので，処理系に依らず同じ結果になる．
+//
+static unsigned int  grass_random_seed(PrimBaseShape& pbs)
+{
+    // FNV-1a (32bit)
+    unsigned int hash = 2166136261u;
+    const char* key = (const char*)pbs.ObjectUUID.buf;
+    if (key==NULL || key[0]=='\0') key = (const char*)pbs.ObjectName.buf;     // UUID が無い場合
+    if (key!=NULL) {
+        for (const unsigned char* p=(const unsigned char*)key; *p!='\0'; p++) {
+            hash ^= (unsigned int)tolower(*p);
+            hash *= 16777619u;
+        }
+    }
+    if (pbs.ObjectUUID.buf==NULL || pbs.ObjectUUID.buf[0]=='\0') {          // UUID が無い場合は位置も使う
+        double pos[3] = {pbs.affineTrans.getShiftX(), pbs.affineTrans.getShiftY(), pbs.affineTrans.getShiftZ()};
+        const unsigned char* p = (const unsigned char*)pos;
+        for (size_t i=0; i<sizeof(pos); i++) {
+            hash ^= p[i];
+            hash *= 16777619u;
+        }
+    }
+    return hash;
+}
+
+
+static double  grass_random(std::mt19937& rng)     // 0.0〜1.0未満
+{
+    return rng()/4294967296.0;
+}
+
+
 /**
 草データの生成．
 
@@ -295,11 +332,12 @@ MeshObjectData*  TreeTool::GenerateGrass(PrimBaseShape pbs, TerrainTool* terrain
         orgdata[i].execScale(grassParam[shape.State].size);
     }
     TriPolygonData* tridata = NULL;
+    std::mt19937 rng(grass_random_seed(pbs));
     
     int gnum = 0;
     for (int n=0; n<num_grass; n++) {
-        float xx = (float)((Frand()-0.5f) * shape.affineTrans.getScaleX()); 
-        float yy = (float)((Frand()-0.5f) * shape.affineTrans.getScaleY()); 
+        float xx = (float)((grass_random(rng)-0.5f) * shape.affineTrans.getScaleX()); 
+        float yy = (float)((grass_random(rng)-0.5f) * shape.affineTrans.getScaleY()); 
         float height = -(float)shape.affineTrans.getShiftZ();
         bool  valid_pos = true;
         //
@@ -329,7 +367,7 @@ MeshObjectData*  TreeTool::GenerateGrass(PrimBaseShape pbs, TerrainTool* terrain
         //
         if (valid_pos) {
             TriPolygonData* dupdata = dupTriPolygonData(orgdata, trino);
-            double th = (float)(Frand()*PI2);
+            double th = (float)(grass_random(rng)*PI2);
             //
             for (int i=0; i<trino; i++) {
                 dupdata[i].execRotate(Quaternion<double>(th*n, Vector<double>(0.0, 0.0, 1.0)));

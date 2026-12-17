@@ -146,6 +146,7 @@ class  PrimBaseShape
 {
 public:
     Buffer  ObjectName;
+    Buffer  ObjectUUID;     // SceneObjectPart の UUID
 
     int     PCode;
     int     State;

@@ -88,6 +88,7 @@ static const std::string _PrimBumpMapUUID[PRIM_BUMPMAP_NUM] =
 void  PrimBaseShape::init(void) 
 {
     ObjectName      = init_Buffer();
+    ObjectUUID      = init_Buffer();
 
     PCode           = PRIM_PCODE_PRIM;
     State           = 0;
@@ -134,6 +135,7 @@ void  PrimBaseShape::init(void)
 void  PrimBaseShape::free(void)
 {
     free_Buffer(&ObjectName);
+    free_Buffer(&ObjectUUID);
     free_Buffer(&SculptTexture);
     free_Buffer(&ObjFlags);
     affineTrans.free();
@@ -149,6 +151,7 @@ void  PrimBaseShape::dup(PrimBaseShape p)
     *this = p; 
 
     ObjectName    = dup_Buffer(p.ObjectName);
+    ObjectUUID    = dup_Buffer(p.ObjectUUID);
     SculptTexture = dup_Buffer(p.SculptTexture);
     ObjFlags      = dup_Buffer(p.ObjFlags);
 
@@ -239,6 +242,11 @@ void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base)
     // Object Name
     char* objname = get_xml_str_content_bystr(xml, "<Name>");
     if (objname!=NULL) ObjectName = make_Buffer_bystr(objname); 
+
+    // Object UUID
+    char* objuuid = get_xml_str_content_bystr(xml, "<UUID><UUID>");
+    if (objuuid==NULL) objuuid = get_xml_str_content_bystr(xml, "<UUID><Guid>");
+    if (objuuid!=NULL) ObjectUUID = make_Buffer_bystr(objuuid);
 
     PCode = get_xml_int_content_bystr(xml, "<Shape><PCode>");
     State = get_xml_int_content_bystr(xml, "<Shape><State>");
