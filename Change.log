@@ -11,7 +11,7 @@
     fix texture U offset of torus prims with profile cut and no hollow
     rewrite sculpted prim sampling to follow the SL viewer (seams, poles, torus wrap, large and non-square maps, /255 scale)
     use a placeholder sphere for sculpt maps larger than 4096 (same as the SL viewer)
-    add the copyright notice of the Second Life Viewer Source Code to SculptMesher
+    add the copyright notice and the license (SecondLifeViewer.License) of the Second Life Viewer Source Code
 
 1.8.6
     fix bug of Unity Editor extension
