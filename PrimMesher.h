@@ -17,7 +17,7 @@
  * see also http://opensimulator.org/
  * see also OpenSim/Region/Physics/Meshing/PrimMesher.cs
  *
- * OpenSim CONTRIBUTORS.TXT is in OpenSim.License directory.
+ * OpenSim CONTRIBUTORS.TXT is in Licenses/OpenSim.License directory.
  */
 
 /*

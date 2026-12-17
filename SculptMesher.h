@@ -23,7 +23,7 @@
  * see also OpenSim/Region/Physics/Meshing/SculptMesh.cs
  * see also Viewer_Source: indra\llmath\llvolume.cpp: sculptGenerateMapVertices()
  *
- * OpenSim CONTRIBUTORS.TXT is in OpenSim.License directory.
+ * OpenSim CONTRIBUTORS.TXT is in Licenses/OpenSim.License directory.
  */
 
 /*

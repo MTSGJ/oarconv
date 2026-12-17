@@ -8,9 +8,18 @@ Explanation.
   More information is at https://polaris.star-dust.jp/pukiwiki/?OARConverter
 
 License.
- OAR Converter Copyright (c) 2014-2024 Fumi.Iseki, Austin Tate, D.Mizumaki and K.Suzuki, 
- https://github.com/MTSGJ/oarconv All rights reserved.
- MIT-License.
+  OAR Converter Copyright (c) 2014-2026 Fumi.Iseki, Austin Tate, D.Mizumaki and K.Suzuki
+  https://github.com/MTSGJ/oarconv
+  All rights reserved.
+
+  OAR Converter is primarily licensed under the BSD 3-Clause License.
+
+  The SculptMesher module (SculptMesher.cpp and SculptMesher.h)
+  contains code adapted from the Second Life Viewer and is
+  distributed under the GNU Lesser General Public License,
+  version 2.1 only (LGPL-2.1-only).
+
+  See LICENSE and the Licenses/ directory for details.
 
 Exemption from responsibility.
   This software is not guaranteed at all. The author doesn't assume the responsibility for the
@@ -21,8 +30,12 @@ Address of thanks.
   This system uses the source code and resource of OpenSim in part. assets is OpenSim's resources.  
       see also http://opensimulator.org/
   This system uses the source code of OpenMetaverse in part. see also http://openmetaverse.org/
-  OpenSim License and Contributors text is in OpenSim.License directory.
-      OpenMetaverse License text is in OpenMetaverse.License directiry.
+
+  OpenSim License and Contributors text is in Licenses/OpenSim.License directory.
+  OpenMetaverse License text is in Licenses/OpenMetaverse.License directiry.
+  SecondLife Viewer License text is in Licenses/SecondLifeViewer.License directiry.
+  External 3rd Pates License texts are in Licenses/ExternalLib.License directiry.
+
   This system uses OpenJpeg2 command and library. see also http://www.openjpeg.org/
   This system uses zlib library. http://www.zlib.net/ 
   This system uses libpng. see also https://daeudaeu.com/libpng/

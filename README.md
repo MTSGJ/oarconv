@@ -39,6 +39,9 @@
 - https://blackjack.nsl.tuis.ac.jp/video/OARConvWin1.6.0_UE_Demo.mp4 (v1.6.0 for UE)
 
 ### Latest Version
+* v1.9.0 (2026/12/17)
+  * debuged using LLM (ChatGPT codex and Claude code)
+
 * v1.8.6 (2026/03/01)
   * change default settings for OARConvWin
   * fix bug of Unity Editor extension (SetLocationByParameter)
@@ -174,4 +177,19 @@ make
 - This software uses tar32.dll. see also https://www.madobe.net/archiver/lib/tar32.html
 - This software uses libpng. see also https://daeudaeu.com/libpng/
 - Thank you very much for all contributors!!
+
+
+## License
+
+OAR Converter is primarily licensed under the BSD 3-Clause License.
+
+The SculptMesher module (SculptMesher.cpp and SculptMesher.h)
+contains code adapted from the Second Life Viewer and is
+distributed under the GNU Lesser General Public License,
+version 2.1 only (LGPL-2.1-only).
+
+For details, see:
+- [LICENSE](LICENSE)
+- [Second Life Viewer License](Licenses/SecondLifeViewer.License/)
+- [Third-party Licenses](Licenses/ExternalLib.License/)
 

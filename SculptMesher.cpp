@@ -21,7 +21,7 @@
  * see also Viewer_Source: indra\llmath\llvolume.cpp: sculptGenerateMapVertices()
  * We got advice from Janus Dugong
  *
- * OpenSim CONTRIBUTORS.TXT is in OpenSim.License directory.
+ * OpenSim CONTRIBUTORS.TXT is in Liceses/OpenSim.License directory.
  */
 
  /*
