@@ -5,8 +5,8 @@
 @brief   This is rewrite code from PrimMesher.cs of OpenSim for JunkBox_Lib.
 
 @file    PrimMesher.h
-@author  Fumi.Iseki  iseki@rsch.tuis.ac.jp
-@date    2014 9/7
+@author  Fumi.Iseki  fumi.hax@gmail.com
+@date    2027/12/17
 
 @sa http://opensimulator.org/
 @sa OpenSim/Region/Physics/Meshing/PrimMesher.cs

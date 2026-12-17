@@ -2,8 +2,8 @@
 @brief   Convert OAR Files to Collada Files
 
 @author  Fumi.Iseki and Austin Tate
-@date    2024 9/15
-@version 1.18.1
+@date    2027/12/17
+@version 1.19.0
 */
 
 #include "oarconv.h"

@@ -1,14 +1,22 @@
 * for linux
 
 # OpenJpeg
+## Download OpenJpeg
 git clone https://github.com/uclouvain/openjpeg.git
 cd openjpeg/
-mkdir build
-cd build/
-cmake .. -DCMAKE_BUILD_TYPE=Release
+
+OR
+
+wget https://github.com/uclouvain/openjpeg/archive/refs/tags/v2.5.2.tar.gz
+tar zxfv v2.5.tar.gz
+cd openjpeg-version.2.5
+
+## Compile OpenJpeg
+cmake . -DCMAKE_BUILD_TYPE=Release
 make
 make install
-cd ../..
+cd ..
+
 
 # JunkBox_Lib
 git clone https://github.com/JunkBox-Library/JunkBox_Lib.git
@@ -19,6 +27,7 @@ make
 cd C++Lib
 make
 cd ../..
+
 
 # oarconv
 git clone https://github.com/JunkBox-Library/oarconv.git

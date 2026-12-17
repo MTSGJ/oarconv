@@ -1,5 +1,5 @@
 #
-1.8.7 (working)
+1.9.0 (working)
     follow JunkBox_Lib v1.11.0 (TriPolygonData is allocated with new[], link OpenJPEG 2.5 in lib64)
     fix Water.cs for newer Unity versions (object ID handling, deprecated FlareLayer)
     fix crash of DAE and glTF output with an empty TextureEntry (JunkBox_Lib)
@@ -22,7 +22,6 @@
     fix output file name for UE5
     fix Set Location by Parameter Plugin for UE5
     fix Unity Chan Material with Toon Shader
-
 
 1.8.4
     fix texture path.

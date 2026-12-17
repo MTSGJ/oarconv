@@ -5,9 +5,9 @@
 @brief   This is rewrite code from SculptMesh.cs of OpenSim for JunkBox_Lib.
 
 @file    SculptMesher.h
-@author  Fumi.Iseki  iseki@rsch.tuis.ac.jp
-@version 1.1
-@date    2015 5/27
+@author  Fumi.Iseki  fumi.hax@gmail.com
+@version 2.0
+@date    2027/12/17
 
 @sa http://opensimulator.org/
 @sa http://wiki.secondlife.com/wiki/Sculpted_Prims:_Technical_Explanation
