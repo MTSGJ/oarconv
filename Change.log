@@ -1,4 +1,13 @@
 #
+1.8.7 (working)
+    follow JunkBox_Lib v1.11.0 (TriPolygonData is allocated with new[], link OpenJPEG 2.5 in lib64)
+    fix Water.cs for newer Unity versions (object ID handling, deprecated FlareLayer)
+    fix crash of DAE and glTF output with an empty TextureEntry (JunkBox_Lib)
+    fix wrong node rotations in glTF output (JunkBox_Lib)
+    fix skeleton of glTF output with collision volumes (Ruth2 etc.) (JunkBox_Lib)
+    output glTF for linksets whose parts have different joints (Athena, bento heads etc.) (JunkBox_Lib)
+    fix vertices without weights in glTF output (JunkBox_Lib)
+
 1.8.6
     fix bug of Unity Editor extension
     Change default settings for OARConvWin
