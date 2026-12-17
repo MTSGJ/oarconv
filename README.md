@@ -190,6 +190,5 @@ version 2.1 only (LGPL-2.1-only).
 
 For details, see:
 - [LICENSE](LICENSE)
-- [Second Life Viewer License](Licenses/SecondLifeViewer.License/)
-- [Third-party Licenses](Licenses/ExternalLib.License/)
+- [Third-party Licenses](Licenses/)
 

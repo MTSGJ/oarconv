@@ -1,5 +1,5 @@
 OAR Converter
-    Copyright (C) 2014-2024 Fumi.Iseki, Austin Tate, D.Mizumaki and K.Suzuki
+    Copyright (C) 2014-2026 Fumi.Iseki, Austin Tate, D.Mizumaki and K.Suzuki
                        https://github.com/MTSGJ/oarconv
                        mailto:iseki@rsch.tuis.ac.jp, mailto:fumi.hax@gmail.com
 
@@ -32,9 +32,9 @@ Address of thanks.
   This system uses the source code of OpenMetaverse in part. see also http://openmetaverse.org/
 
   OpenSim License and Contributors text is in Licenses/OpenSim.License directory.
-  OpenMetaverse License text is in Licenses/OpenMetaverse.License directiry.
-  SecondLife Viewer License text is in Licenses/SecondLifeViewer.License directiry.
-  External 3rd Paty License texts are in Licenses/ExternalLib.License directiry.
+  OpenMetaverse License text is in Licenses/OpenMetaverse.License directory.
+  SecondLife Viewer License text is in Licenses/SecondLifeViewer.License directory.
+  Other External 3rd Party License texts are in Licenses/ExternalLib.License directory.
 
   This system uses OpenJpeg2 command and library. see also http://www.openjpeg.org/
   This system uses zlib library. http://www.zlib.net/ 
