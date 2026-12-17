@@ -236,9 +236,8 @@ TriPolygonData*  jbxl::TriPolygonDataFromPrimMesh(PrimMesh primMesh, int* fnum, 
     if (pnum!=NULL) *pnum = 0;
 
     int len = (int)primMesh.primTriArray.size();
-    TriPolygonData* tridata = (TriPolygonData*)malloc(len*sizeof(TriPolygonData));
+    TriPolygonData* tridata = newArray<TriPolygonData>(len);    // freeTriPolygonData(tridata, len) で解放する（delete[]）
     if (tridata==NULL) return NULL;
-    memset(tridata, 0, len*sizeof(TriPolygonData));
 
     for (int i=0; i<len; i++) {
         tridata[i].init();
@@ -505,12 +504,11 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptImage(MSGraph<uByte> grd, int typ
         sculptMesh.GenerateMeshData();
 
         tnum = (int)sculptMesh.sculptTriArray.size();
-        tridata = (TriPolygonData*)malloc(sizeof(TriPolygonData)*tnum);
+        tridata = newArray<TriPolygonData>(tnum);   // freeTriPolygonData(tridata, tnum) で解放する（delete[]）
         if (tridata==NULL) {
             sculptMesh.free();
             return NULL;
         }
-        memset(tridata, 0, sizeof(TriPolygonData)*tnum);
 
         for (int i=0; i<tnum; i++) {
             tridata[i].init();
@@ -790,12 +788,16 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
 
     ////////////////////////////////////////////////////////////////////////////////////////////
     // ポリゴン（CONTOUR）データ格納用変数
-    size_t len = sizeof(TriPolygonData)*plygn_num;
-    TriPolygonData* tridata = (TriPolygonData*)malloc(len);
-    memset(tridata, 0, len);
-    for (int i=0; i<plygn_num; i++) {
-        tridata[i].init();
-        for (int j=0; j<3; j++) tridata[i].weight[j].init();
+    // コンストラクタで初期化される．freeTriPolygonData(tridata, num) で解放する（delete[]）
+    TriPolygonData* tridata = newArray<TriPolygonData>(plygn_num);
+    if (tridata==NULL) {
+        PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: ERROR: no polygon data or out of memory! (%d)\n", plygn_num);
+        del_tList(&lpindex);
+        del_tList(&lppostn);
+        del_all_xml(&xml);
+        *fnum = 0;
+        *pnum = 0;
+        return NULL;
     }
 
     // Option: 法線ベクトル，UVマップ, Weights of Skin
@@ -1308,12 +1310,11 @@ TriPolygonData*  jbxl::TriPolygonDataFromTerrainImage(MSGraph<float> grd, int* p
     terrainMesh.GenerateMeshData(shift, autosea);
 
     int tnum = (int)terrainMesh.terrainTriArray.size();
-    TriPolygonData* tridata = (TriPolygonData*)malloc(tnum*sizeof(TriPolygonData));
+    TriPolygonData* tridata = newArray<TriPolygonData>(tnum);   // freeTriPolygonData(tridata, tnum) で解放する（delete[]）
     if (tridata==NULL) {
         terrainMesh.free();
         return NULL;
     }
-    memset(tridata, 0, tnum*sizeof(TriPolygonData));
 
     for (int i=0; i<tnum; i++) {
         tridata[i].init();

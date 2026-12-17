@@ -20,6 +20,11 @@ OPENJPEG_VERSION = 25
 #OPENJPEG_DIR = /usr
 OPENJPEG_DIR = /usr/local
 
+# OPJINC と同じ版のライブラリをリンクする (システムの古い libopenjp2 を使うと未定義参照になる)
+# 64bit 環境で lib64 にインストールされている場合は lib64 にする
+#OPJLIBDIR = $(OPENJPEG_DIR)/lib
+OPJLIBDIR = $(OPENJPEG_DIR)/lib64
+
 
 ifeq ($(OPENJPEG_VERSION),12)
 OPJINC = $(OPENJPEG_DIR)/include
@@ -146,13 +151,13 @@ clean:
 #
 
 oarconv: oarconv.o $(OBJS) $(LIB_BSP) $(LIB_GRP) $(LIB_EXP) $(LIB_BRP) $(LIB_MSH) $(LIB_MTP)
-	$(CC) $(@).o $(OBJS) $(HLIB) $(ELIB) $(PLIB) $(RLIB) $(MLIB) $(BLIB) -O2 -o $@  -lz -L/usr/local/lib -ljpeg -lpng -l$(OPJLIB)
+	$(CC) $(@).o $(OBJS) $(HLIB) $(ELIB) $(PLIB) $(RLIB) $(MLIB) $(BLIB) -O2 -o $@  -lz -L$(OPJLIBDIR) -Wl,-rpath,$(OPJLIBDIR) -L/usr/local/lib -ljpeg -lpng -l$(OPJLIB)
 
 xmlcollada: xmlcollada.o $(OBJS) $(LIB_BSP) $(LIB_GRP) $(LIB_EXP) $(LIB_BRP) $(LIB_MSH) $(LIB_MTP)
-	$(CC) $(@).o $(OBJS) $(HLIB) $(ELIB) $(PLIB) $(RLIB) $(MLIB) $(BLIB) -O2 -o $@  -lz -L/usr/local/lib -ljpeg -lpng -l$(OPJLIB)
+	$(CC) $(@).o $(OBJS) $(HLIB) $(ELIB) $(PLIB) $(RLIB) $(MLIB) $(BLIB) -O2 -o $@  -lz -L$(OPJLIBDIR) -Wl,-rpath,$(OPJLIBDIR) -L/usr/local/lib -ljpeg -lpng -l$(OPJLIB)
 
 mktree: mktree.o $(OBJS) $(LIB_BSP) $(LIB_GRP) $(LIB_EXP) $(LIB_BRP) $(LIB_MSH) $(LIB_MTP)
-	$(CC) $(@).o $(OBJS) $(HLIB) $(ELIB) $(PLIB) $(RLIB) $(MLIB) $(BLIB) -O2 -o $@  -lz -L/usr/local/lib -ljpeg -lpng -l$(OPJLIB)
+	$(CC) $(@).o $(OBJS) $(HLIB) $(ELIB) $(PLIB) $(RLIB) $(MLIB) $(BLIB) -O2 -o $@  -lz -L$(OPJLIBDIR) -Wl,-rpath,$(OPJLIBDIR) -L/usr/local/lib -ljpeg -lpng -l$(OPJLIB)
 
 
 
