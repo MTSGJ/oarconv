@@ -1,6 +1,8 @@
 ﻿
 #include "MeshMaker.h"
 
+#include <new>
+
 using namespace jbxl;
 
 
@@ -820,6 +822,23 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
     Vector<float>* pos_min = GetLLMeshPositionDomainMin(xml, facet_num);
     UVMap<float>*  tex_max = GetLLMeshTexCoordDomainMax(xml, facet_num);
     UVMap<float>*  tex_min = GetLLMeshTexCoordDomainMin(xml, facet_num);
+    if (pos_max==NULL || pos_min==NULL || tex_max==NULL || tex_min==NULL) {
+        PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: ERROR: no more memory!\n");
+        freeNull(pos_max);
+        freeNull(pos_min);
+        freeNull(tex_max);
+        freeNull(tex_min);
+        freeTriPolygonData(tridata, plygn_num);
+        del_tList(&lpindex);
+        del_tList(&lppostn);
+        if (lpnorml!=NULL) del_tList(&lpnorml);
+        if (lptxtur!=NULL) del_tList(&lptxtur);
+        if (lpweght!=NULL) del_tList(&lpweght);
+        del_all_xml(&xml);
+        *fnum = 0;
+        *pnum = 0;
+        return NULL;
+    }
 
     //
     lpidx = lpindex;
@@ -1042,9 +1061,12 @@ Vector<float>*  jbxl::GetLLMeshPositionDomainMaxMin(tXML* xml, int facet, bool m
 {
     if (xml==NULL) return NULL;
 
+    // 呼び出し側は free() で解放する．Vector は仮想関数を持つので，確保した領域に placement new で構築する．
     size_t len = sizeof(Vector<float>)*facet;;
     Vector<float>* vect = (Vector<float>*)malloc(len);
+    if (vect==NULL) return NULL;
     for (int i=0; i<facet; i++) {   // Default値
+        new(&vect[i]) Vector<float>();
         if (max) vect[i].set( 5.0,  5.0,  5.0);
         else     vect[i].set(-5.0, -5.0, -5.0);
     }
@@ -1115,9 +1137,12 @@ UVMap<float>*  jbxl::GetLLMeshTexCoordDomainMaxMin(tXML* xml, int facet, bool ma
 {
     if (xml==NULL) return NULL;
 
+    // 呼び出し側は free() で解放する．UVMap は仮想関数を持つので，確保した領域に placement new で構築する．
     size_t len = sizeof(UVMap<float>)*facet;;
     UVMap<float>* uvmp = (UVMap<float>*)malloc(len);
+    if (uvmp==NULL) return NULL;
     for (int i=0; i<facet; i++) {   // Default値
+        new(&uvmp[i]) UVMap<float>();
         if (max) uvmp[i].set(1.0, 1.0);
         else     uvmp[i].set(0.0, 0.0);
     }

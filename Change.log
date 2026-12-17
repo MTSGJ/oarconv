@@ -17,6 +17,10 @@
     sample sculpt maps without converting the whole image, and check memory allocation
     make the seed of grass placement independent of endianness and locale
     fix glTF skins of shells without weights or without shared joints (JunkBox_Lib)
+    fix use-after-free in glb output with textures (JunkBox_Lib)
+    do not embed missing texture files in glb output (about 4GB of zeros were written for each) (JunkBox_Lib)
+    fix memory problems found by ASan/UBSan (construct TerrainTool, PrimBaseShape and mesh domain arrays in place, free joint tips with the matching allocator, initialize noOffset of TerrainTool, read TextureEntry and ExtraParams without unaligned access)
+    do not read outside the data of broken TextureEntry and ExtraParams (truncated data, face bit fields over 32 bits, invalid lengths)
 
 1.8.6
     fix bug of Unity Editor extension

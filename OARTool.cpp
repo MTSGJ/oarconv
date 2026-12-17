@@ -8,6 +8,8 @@
 
 #include "OARTool.h"
 
+#include <new>
+
 
 using namespace jbxl;
 
@@ -754,6 +756,8 @@ int   OARTool::ExtractTar(Buffer dec, Buffer prefix, mode_t mode)
 void  OARTool::ReadTerrainData(void)
 {
     if (terrainNum==0) return;
+    // TerrainTool は仮想関数を持つので，確保した領域に placement new で構築する（代入では vptr が設定されない）．
+    // 構築しなかった領域は 0 のまま（clear_terrain() の free() は 0 の領域に対しても安全）．
     terrain = (TerrainTool*)malloc(terrainNum*sizeof(TerrainTool));
     if (terrain==NULL) return;
     memset(terrain, 0, terrainNum*sizeof(TerrainTool));
@@ -764,7 +768,7 @@ void  OARTool::ReadTerrainData(void)
 
     if (lps!=NULL) {
         while (count<terrainNum && lps!=NULL && lpt!=NULL) {
-            terrain[count] = TerrainTool((char*)lps->ldat.key.buf, xsize, ysize);
+            new(&terrain[count]) TerrainTool((char*)lps->ldat.key.buf, xsize, ysize);
             terrain[count].SetEngine(engine);
             terrain[count].SetDataFormat(dataFormat);
             terrain[count].SetTextureFormat(textureFormat);
@@ -778,7 +782,7 @@ void  OARTool::ReadTerrainData(void)
     }
     else {
         while (count<terrainNum && lpt!=NULL) {
-            terrain[count] = TerrainTool((char*)lpt->ldat.key.buf, xsize, ysize);
+            new(&terrain[count]) TerrainTool((char*)lpt->ldat.key.buf, xsize, ysize);
             terrain[count].SetEngine(engine);
             terrain[count].SetDataFormat(dataFormat);
             terrain[count].SetTextureFormat(textureFormat);

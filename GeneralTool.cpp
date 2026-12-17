@@ -8,6 +8,8 @@
 
 #include "GeneralTool.h"
 
+#include <new>
+
 
 using namespace jbxl;
 
@@ -176,8 +178,10 @@ tList*  jbxl::selectJointsFromXMLTemplate(SkinJointData* joints, tXML* joints_te
             del_xml(&(xml->ldat.lst));
             xml->ldat.lst = NULL;
 
-            Vector<float>* vec = new Vector<float>();
+            // ldat.ptr は free() で解放される (clear_tList_data()) ので，malloc() で確保した領域に構築する
+            Vector<float>* vec = (Vector<float>*)malloc(sizeof(Vector<float>));
             if (vec!=NULL) {
+                new(vec) Vector<float>();
                 vec->x = get_xml_float_content_bystr(xml, "<extra><technique><tip_x>");     // <technique profile="blender"><tip_x>
                 vec->y = get_xml_float_content_bystr(xml, "<extra><technique><tip_y>");
                 vec->z = get_xml_float_content_bystr(xml, "<extra><technique><tip_z>");

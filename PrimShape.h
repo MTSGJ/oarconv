@@ -124,6 +124,7 @@
 #define  PRIM_PCODE_TREE            255
 
 #define  PRIM_MATERIAL_NUM          33      // default + 32
+#define  PRIM_FACET_BITS            32      // TextureEntry のビットフィールドで指定できる面の数
 #define  PRIM_BUMPMAP_NUM           17      // bright, dark + 15
 
 #define  PRIM_OS_BLANK_TEXTURE      "5748decc-f629-461c-9a36-a35a221fe21f"

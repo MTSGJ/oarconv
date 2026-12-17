@@ -28,6 +28,7 @@ void  TerrainTool::init(char* name, int xs, int ys)
     engine        = JBXL_3D_ENGINE_UNITY;
     dataFormat    = JBXL_3D_FORMAT_DAE;
     textureFormat = JBXL_TEXTURE_PNG;
+    noOffset      = false;
 
     r32.init();
     for (int i=0; i<4; i++) texture[i] = init_Buffer();

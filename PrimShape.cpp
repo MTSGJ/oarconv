@@ -33,6 +33,40 @@
 
 #include "PrimShape.h"
 
+#include <new>
+
+
+// バイト列から値を読む．境界が揃っていない位置でも読めるように memcpy を使う（バイトの並びは従来通り処理系のまま）．
+template <typename T> static inline T  read_unaligned(const void* p)
+{
+    T v;
+    memcpy(&v, p, sizeof(T));
+    return v;
+}
+
+
+// TextureEntry, ExtraParams の解析用．データの後ろを 0 で埋めた領域にデコードする．
+// 壊れた（短い）データでも，解析中の読み出しが確保した領域を越えないようにする．0 のバイトでビットフィールドの読み出しは終わる．
+#define  PRIM_DECODE_PAD  64
+
+static uByte*  decode_base64_padded(unsigned char* str, int* size)
+{
+    *size = 0;
+    int sz = 0;
+    uByte* dec = decode_base64(str, &sz);
+    if (dec==NULL) return NULL;
+    if (sz<0) sz = 0;
+
+    uByte* buf = (uByte*)malloc(sz + PRIM_DECODE_PAD);
+    if (buf!=NULL) {
+        memcpy(buf, dec, sz);
+        memset(buf + sz, 0, PRIM_DECODE_PAD);
+        *size = sz;
+    }
+    ::free(dec);
+    return buf;
+}
+
 
 using namespace jbxl;
 
@@ -393,7 +427,7 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
     if (texttag!=NULL) {
         //PRINT_MESG("PrimBaseShape::GetTextureEntry: %s\n", (char*)texttag->ldat.key.buf);
         int size;
-        uByte* textdata = decode_base64(texttag->ldat.key.buf, &size);
+        uByte* textdata = decode_base64_padded(texttag->ldat.key.buf, &size);
     
         /*
         DEBUG_MODE {
@@ -422,8 +456,8 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             ptr += 16;      // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
                 uByte* guid = uuid2guid(ptr);
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         materialParam[facet].setTextureName((char*)guid);
                     }
                 }
@@ -437,8 +471,8 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
                 double grn = (255 - ptr[1])/255.0;
                 double blu = (255 - ptr[2])/255.0;
                 double alp = (255 - ptr[3])/255.0;
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         if (red==0.0) red = MTRL_DEFAULT_COLOR;
                         if (grn==0.0) grn = MTRL_DEFAULT_COLOR;
                         if (blu==0.0) blu = MTRL_DEFAULT_COLOR;
@@ -453,18 +487,18 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             // Scale UV
             ptr += 4;       // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
-                        materialParam[facet].texture.setScaleU((double)(*(float*)ptr));
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
+                        materialParam[facet].texture.setScaleU((double)read_unaligned<float>(ptr));
                     }
                 }
                 ptr += 4;
             }
             ptr += 4;       // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
-                        materialParam[facet].texture.setScaleV((double)(*(float*)ptr));
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
+                        materialParam[facet].texture.setScaleV((double)read_unaligned<float>(ptr));
                     }
                 }
                 ptr += 4;
@@ -472,9 +506,9 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             // Shift UV
             ptr += 2;       // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
-                double shftu = (*(short int*)ptr)/32767.0;
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                double shftu = read_unaligned<short int>(ptr)/32767.0;
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         materialParam[facet].texture.setShiftU(shftu);
                     }
                 }
@@ -482,9 +516,9 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             }
             ptr += 2;       // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
-                double shftv = (*(short int*)ptr)/32767.0;
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                double shftv = read_unaligned<short int>(ptr)/32767.0;
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         materialParam[facet].texture.setShiftV(shftv);
                     }
                 }
@@ -493,9 +527,9 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             // Rotation
             ptr += 2;       // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
-                double rot = (*(short int*)ptr)/32768.0*PI2;
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                double rot = read_unaligned<short int>(ptr)/32768.0*PI2;
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         materialParam[facet].texture.setRotate(rot);
                     }
                 }
@@ -504,8 +538,8 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             // Material
             ptr++;          // default値の読み飛ばし    
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         uByte material = (uByte)(*ptr);
                         int shininess = (int)((material & 0xc0)>>6);
                         materialParam[facet].setShininess(shininess/3.0f);
@@ -522,8 +556,8 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             // Media
             ptr++;          // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         uByte media = (uByte)(*ptr);
                         materialParam[facet].mapping = (int)(media & 0x06); // テクスチャのマッピング方法: MATERIAL_MAPPING_*
                         materialParam[facet].mflags  = (int)(media & 0x01); // Media Flags
@@ -536,8 +570,8 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             ptr++;          // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
                 double glow = (*ptr)/255.0;
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         materialParam[facet].setGlow(glow);
                     }
                 }
@@ -547,8 +581,8 @@ void  PrimBaseShape::GetTextureEntry(tXML* xml)
             ptr += 16;      // default値の読み飛ばし
             while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) {
                 uByte* guid = uuid2guid(ptr);
-                for (int facet=0, bit=1; facet<fieldSize; facet++, bit<<=1) {
-                    if ((facetBits&bit)!=0) {
+                for (int facet=0; facet<fieldSize && facet<PRIM_FACET_BITS; facet++) {
+                    if ((((unsigned int)facetBits>>facet)&1U)!=0) {
                         // indicate to asset/GUID_material.xml that includes texture bumpmap
                         free_Buffer(&materialName[facet]);
                         materialName[facet] = make_Buffer_bystr((char*)guid);
@@ -595,23 +629,23 @@ MaterialParam  PrimBaseShape::GetDefaultTextureEntry(uByte* ptr, int size)
     while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) ptr += 4;
 
     // Scale UV
-    param.texture.setScaleU((double)(*(float*)ptr));
+    param.texture.setScaleU((double)read_unaligned<float>(ptr));
     ptr += 4;
     while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) ptr += 4;
-    param.texture.setScaleV((double)(*(float*)ptr));
+    param.texture.setScaleV((double)read_unaligned<float>(ptr));
     ptr += 4;
     while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) ptr += 4;
 
     // Shift UV
-    param.texture.setShiftU((*(short int*)ptr)/32767.0);
+    param.texture.setShiftU(read_unaligned<short int>(ptr)/32767.0);
     ptr += 2;
     while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) ptr += 2;
-    param.texture.setShiftV(((*(short int*)ptr)/32767.0));
+    param.texture.setShiftV((read_unaligned<short int>(ptr)/32767.0));
     ptr += 2;
     while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) ptr += 2;
 
     // Rotation
-    param.texture.setRotate(((*(short int*)ptr)/32768.0*PI2));
+    param.texture.setRotate((read_unaligned<short int>(ptr)/32768.0*PI2));
     ptr += 2;
     while (ptr<end && ReadFacetBitField(&ptr, &facetBits, &fieldSize)) ptr += 2;
 
@@ -661,18 +695,20 @@ MaterialParam  PrimBaseShape::GetDefaultTextureEntry(uByte* ptr, int size)
 */
 bool  PrimBaseShape::ReadFacetBitField(uByte** data, int* facetBits, int* fieldSize)
 {
-    *facetBits = 0;
+    // 7bit 毎の可変長．32bit を越える上位のビットは捨てる（符号付き整数のオーバーフローを避ける）
+    unsigned int bits = 0;
     *fieldSize = 0;
     uByte b = 0;
 
     do {
         b = **data;
-        *facetBits = (*facetBits<<7) | (b&0x7f);
+        bits = (bits<<7) | (b&0x7f);
         *fieldSize += 7;
         (*data)++;
     } while ((b&0x80)!=0);
 
-    return (*facetBits!=0);
+    *facetBits = (int)bits;
+    return (bits!=0);
 }
 
 
@@ -691,7 +727,7 @@ void  PrimBaseShape::GetExtraParams(tXML* xml)
     tXML* prmstag = get_xml_content_bystr(xml, "<Shape><ExtraParams>");
     if (prmstag!=NULL) {
         int size;
-        uByte* prmsdata = decode_base64(prmstag->ldat.key.buf, &size);
+        uByte* prmsdata = decode_base64_padded(prmstag->ldat.key.buf, &size);
 
         /*
         DEBUG_MODE {
@@ -705,16 +741,17 @@ void  PrimBaseShape::GetExtraParams(tXML* xml)
         if (ptr!=NULL) {
             if (*ptr!=0x00) {
                 pos++;
-                unsigned short type = (unsigned short)(*((unsigned short*)(ptr+pos)));
+                unsigned short type = (unsigned short)read_unaligned<unsigned short>(ptr+pos);
                 //
                 if (type==16) {     // 0x0010 Flexible
                     pos += 2;
-                    int len = (int)(*((int*)(ptr+pos)));
+                    int len = (int)read_unaligned<int>(ptr+pos);
                     //
                     // not implemented
                     //
+                    if (len<0 || len>size-pos-4) len = size;   // 壊れたデータ: 以降は読まない
                     pos += len + 4;
-                    if (pos+1<size) type = (unsigned short)(*((unsigned short*)(ptr+pos)));
+                    if (pos+1<size) type = (unsigned short)read_unaligned<unsigned short>(ptr+pos);
                     else            type = 0;
                 }
                 //
@@ -722,12 +759,13 @@ void  PrimBaseShape::GetExtraParams(tXML* xml)
                     for (int i=0; i<PRIM_MATERIAL_NUM; i++) materialParam[i].setLight(1.0);
                     //
                     pos += 2;
-                    int len = (int)(*((int*)(ptr+pos)));
+                    int len = (int)read_unaligned<int>(ptr+pos);
                     //
                     // not implemented
                     //
+                    if (len<0 || len>size-pos-4) len = size;   // 壊れたデータ: 以降は読まない
                     pos += len + 4;
-                    if (pos+1<size) type = (unsigned short)(*((unsigned short*)(ptr+pos)));
+                    if (pos+1<size) type = (unsigned short)read_unaligned<unsigned short>(ptr+pos);
                     else            type = 0;
                 }
                 //
@@ -908,6 +946,8 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
     int count = count_tList(lp);
     if (count==0) return NULL;
 
+    // PrimBaseShape は仮想関数を持つので，確保した領域に placement new で構築してから複製する（代入では vptr が設定されない）．
+    // 呼び出し側は shapes[i].free() と ::free(shapes) で解放する．
     PrimBaseShape* shapes = (PrimBaseShape*)malloc(count*sizeof(PrimBaseShape));
     if (shapes==NULL) return NULL;
     memset(shapes, 0, count*sizeof(PrimBaseShape));
@@ -924,6 +964,8 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
             rparam.GetBaseParamFromXML(lp->altp, &base);
         }
         rparam.GetMaterialParams(rsclist);
+        new(&shapes[n]) PrimBaseShape();
+        shapes[n].free();               // コンストラクタが確保した領域（アフィン変換の行列など）を解放してから複製する
         shapes[n].dup(rparam);
 
         ///////////////////////////////////////////
