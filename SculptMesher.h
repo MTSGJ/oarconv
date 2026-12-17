@@ -70,38 +70,6 @@
 #define  SCULPT_TYPE_INVERT     64
 #define  SCULPT_TYPE_MIRROR     128
 
-#define  SCULPT_SIZE_32x32      0
-
-#define  SCULPT_SIZE_64x64      10
-#define  SCULPT_SIZE_32x128     11
-#define  SCULPT_SIZE_128x32     12
-#define  SCULPT_SIZE_8x512      13
-#define  SCULPT_SIZE_512x8      14
-#define  SCULPT_SIZE_16x256     15
-#define  SCULPT_SIZE_256x16     16
-
-#define  SCULPT_SIZE_64x128     20
-#define  SCULPT_SIZE_128x64     21
-
-#define  SCULPT_SIZE_128x128    30
-#define  SCULPT_SIZE_64x256     31
-#define  SCULPT_SIZE_256x64     32  // not
-#define  SCULPT_SIZE_32x512     33
-#define  SCULPT_SIZE_512x32     34
-#define  SCULPT_SIZE_16x1024    35  // not
-#define  SCULPT_SIZE_1024x16    36
-
-#define  SCULPT_SIZE_256x256    40
-
-#define  SCULPT_SIZE_256x512    50  // not
-#define  SCULPT_SIZE_512x256    50
-
-#define  SCULPT_SIZE_512x512    60
-
-#define  SCULPT_SIZE_1024x1024  70
-
-#define  SCULPT_SIZE_OTHER      99
-
 #define  SCULPT_IMAGE_ERROR     -1
 #define  SCULPT_IMAGE_NORMAL    0
 #define  SCULPT_IMAGE_MIRROR    1
@@ -135,16 +103,8 @@ public:
     SCULPT_IMAGE_ARRAY  sculptImage;
 
     int   type;
-    int   sizetype;
 
-    int   xscale;
-    int   yscale;
-    int   xshift;
-    int   yshift;
-    int   xbndry;
-    int   ybndry;
-
-    bool  invert;
+    bool  invert;       // SL viewer の reverse_horizontal (invert XOR mirror)
     bool  mirror;
 
     // UV Map
@@ -163,7 +123,6 @@ public:
     void  clear_image(void);
 
     void  set_type (int typ);
-    void  set_scale(int xscl, int yscl) { xscale = xscl, yscale = yscl;}
 
 public:
     MSGraph<double> MakeSculptImage(MSGraph<uByte> grd);
@@ -184,8 +143,7 @@ public:
     void  execFlipU(void) {int sz=(int)uvs.size();for(int i=0;i<sz;i++){uvs[i].u=1.0f-uvs[i].u;}}
     void  execFlipV(void) {int sz=(int)uvs.size();for(int i=0;i<sz;i++){uvs[i].v=1.0f-uvs[i].v;}}
 
-    int   GetSculptScale(int width, int height);
-    void  GetSculptResolution(int width, int height, int* s, int* t);
+    void  GetSculptResolution(int width, int height, int* sizeS, int* sizeT);
 };
 
 

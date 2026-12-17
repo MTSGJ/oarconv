@@ -7,6 +7,9 @@
     fix skeleton of glTF output with collision volumes (Ruth2 etc.) (JunkBox_Lib)
     output glTF for linksets whose parts have different joints (Athena, bento heads etc.) (JunkBox_Lib)
     fix vertices without weights in glTF output (JunkBox_Lib)
+    fix face numbers of box/prism prims whose profile cut ends exactly at a corner
+    fix texture U offset of torus prims with profile cut and no hollow
+    rewrite sculpted prim sampling to follow the SL viewer (seams, poles, torus wrap, large and non-square maps, /255 scale)
 
 1.8.6
     fix bug of Unity Editor extension

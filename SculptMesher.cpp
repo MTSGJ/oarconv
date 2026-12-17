@@ -66,18 +66,9 @@ void  SculptMesh::init(int typ)
 {
     clear();
 
-    xscale = 2;
-    yscale = 2;
-    xshift = 0;
-    yshift = 0;
-    xbndry = TRUE;
-    ybndry = TRUE;
-
     flipUV = false;
     flipU  = false;
     flipV  = false;
-
-    sizetype = SCULPT_SIZE_OTHER;
     //
     set_type(typ);
 }
@@ -135,7 +126,7 @@ MSGraph<double> SculptMesh::MakeSculptImage(MSGraph<uByte> grd)
 
     int psize = grd.xs*grd.ys;
 
-    double pixScale = 1.0/256.0;
+    double pixScale = 1.0/255.0;   // SL Viewer: [0..255] -> [-0.5..0.5]
     int    offsetA = 0;            // アルファチャンネルが存在する場合のオフセット
     bool   reverse = false;        // true: BGR
 
@@ -176,9 +167,9 @@ MSGraph<double> SculptMesh::MakeSculptImage(MSGraph<uByte> grd)
                 bval = swap;
             }
 
-            sculpt.gp[offsetS          ] = rval * pixScale - 0.5f;
-            sculpt.gp[offsetS + psize  ] = gval * pixScale - 0.5f;
-            sculpt.gp[offsetS + psize*2] = bval * pixScale - 0.5f;
+            sculpt.gp[offsetS          ] = rval * pixScale - 0.5;
+            sculpt.gp[offsetS + psize  ] = gval * pixScale - 0.5;
+            sculpt.gp[offsetS + psize*2] = bval * pixScale - 0.5;
         }
     }
     sculpt.state = SCULPT_IMAGE_NORMAL;
@@ -188,41 +179,63 @@ MSGraph<double> SculptMesh::MakeSculptImage(MSGraph<uByte> grd)
 
 
 //
+// SL Viewer (indra/llmath/llvolume.cpp: LLVolume::sculptGenerateMapVertices()) と同じ方法で頂点をサンプリングする．
+//   ・メッシュの解像度は sculpt_calc_mesh_resolution() と同じ（最高 LOD: 32x32 = 1024頂点）．
+//   ・Viewer の画像データは下の行から格納されている（Y方向が反転）ので，画像の行は H-1-y で参照する．
+//   ・sculptImage[j][i] の j は画像の上から下（SL の path 方向の逆順），i は画像の左から右．
+//   ・Viewer の reverse_horizontal (invert XOR mirror) は，列の並びは変えずに三角形の向き（invert）で処理する．
+//     UV も Viewer と同じく画像の列の位置に対応するので，結果は Viewer と同じになる．
+//
 bool  SculptMesh::Image2Coords(MSGraph<uByte> grd)
 {
     if (grd.isNull() || grd.zs<3) return false;
 
-    sizetype = GetSculptScale(grd.xs, grd.ys);
-
     MSGraph<double> sculpt = MakeSculptImage(grd);
     if (sculpt.isNull()) return false;
 
-    int  xsize = sculpt.xs;
-    int  ysize = sculpt.ys;
-    int  psize = sculpt.xs*sculpt.ys;
+    int  width  = sculpt.xs;
+    int  height = sculpt.ys;
+    int  psize  = width*height;
 
-    //
-    for (int j=0; j<ysize; j++) {
-        if ((j-yshift)%yscale==0 || (ybndry && (j==0 || j==ysize-1))) {
-            SCULPT_VECTOR_ARRAY row;
-            int offsetY = j*xsize;
-            //
-            for (int i=0; i<xsize; i++) {
-                if ((i-xshift)%xscale==0 || (xbndry && (i==0 || i==xsize-1))) {
-                    //
-                    int offset  = i + offsetY;
-                    double rval = sculpt.gp[offset];                // R
-                    double gval = sculpt.gp[offset + psize];        // G
-                    double bval = sculpt.gp[offset + psize * 2];    // B
-                    //
-                    if (mirror) row.push_back(Vector<double>(-rval, gval, bval));
-                    else        row.push_back(Vector<double>(rval, gval, bval));
-                }
+    int  sizeS, sizeT;
+    GetSculptResolution(width, height, &sizeS, &sizeT);
+
+    clear_image();
+
+    for (int j=0; j<sizeS; j++) {
+        int s = sizeS - 1 - j;              // SL の path 方向のインデックス
+        SCULPT_VECTOR_ARRAY row;
+        //
+        for (int t=0; t<sizeT; t++) {
+            unsigned int x = (unsigned int)((float)t/(float)(sizeT-1)*(float)width);
+            unsigned int y = (unsigned int)((float)s/(float)(sizeS-1)*(float)height);
+
+            if (y==0) {                                         // top row stitching
+                if (type==SCULPT_TYPE_SPHERE) x = width/2;      // pinch
             }
-            if (row.size() > 0) sculptImage.push_back(row);
+            if (y==(unsigned int)height) {                      // bottom row stitching
+                if (type==SCULPT_TYPE_TORUS) y = 0;             // wrap
+                else                         y = height - 1;
+                if (type==SCULPT_TYPE_SPHERE) x = width/2;      // pinch
+            }
+            if (x==(unsigned int)width) {                       // side stitching
+                if (type==SCULPT_TYPE_SPHERE || type==SCULPT_TYPE_TORUS || type==SCULPT_TYPE_CYLINDER) x = 0;    // wrap
+                else x = width - 1;
+            }
+
+            int offset  = (int)x + (height - 1 - (int)y)*width; // Viewer の画像は Y方向が反転している
+            double rval = sculpt.gp[offset];                    // R
+            double gval = sculpt.gp[offset + psize];            // G
+            double bval = sculpt.gp[offset + psize*2];          // B
+            //
+            if (mirror) row.push_back(Vector<double>(-rval, gval, bval));
+            else        row.push_back(Vector<double>( rval, gval, bval));
         }
+        sculptImage.push_back(row);
     }
     sculpt.free();
+
+    DEBUG_MODE PRINT_MESG("SculptMesh::Image2Coords(): image size = (%d, %d), mesh size = (%d, %d)\n", width, height, sizeT, sizeS);
     return true;
 }
 
@@ -236,53 +249,19 @@ void  SculptMesh::GenerateMeshData(void)
         return;
     }
 
+    // 継ぎ目と極の処理は Image2Coords() のサンプリングで済んでいる
     int xs = (int)sculptImage[0].size();
     int ys = (int)sculptImage.size();
-    int ox = xs;
-    int oy = ys;
-
-    // X方向境界処理
-    if (type!=SCULPT_TYPE_PLANE) {
-        if (ys%2==0) {
-            for (int j=0; j<ys; j++) sculptImage[j].push_back(sculptImage[j][0]);
-        }
-        else {
-            for (int j=0; j<ys; j++) sculptImage[j][0] = sculptImage[j][xs-1];
-        }
+    if (xs<2 || ys<2) {
+        PRINT_MESG("SculptMesh::GenerateMeshData(): WARNING: mesh size is too small! (%d, %d)\n", xs, ys);
+        return;
     }
-
-    Vector<double> topPole = sculptImage[0][xs/2];
-    Vector<double> bottomPole = sculptImage[ys-1][xs/2];
-    xs = (int)sculptImage[0].size();
-
-    // Y方向境界処理
-    if (type==SCULPT_TYPE_SPHERE) {
-        if (ys%2==0) {
-            SCULPT_VECTOR_ARRAY bottomPoleRow;
-            //
-            for (int i=0; i<xs; i++) {
-                sculptImage[0][i] = topPole;
-                bottomPoleRow.push_back(bottomPole);
-            }
-            sculptImage.push_back(bottomPoleRow);
-        }
-        else {
-            for (int i=0; i<xs; i++) {
-                sculptImage[0][i] = topPole;
-                sculptImage[ys-1][i] = bottomPole;
-            }
-        }
-    }
-    else if (type==SCULPT_TYPE_TORUS) {
-        sculptImage.push_back(sculptImage[0]);
-    }
-    ys = (int)sculptImage.size();
 
     DEBUG_MODE PRINT_MESG("SculptMesh::GenerateMeshData(): Sculpt Type = %d, Size = (%d, %d)\n", type, xs, ys);
 
     //
-    double du = 1.0f/(ox-1);
-    double dv = 1.0f/(oy-1);
+    double du = 1.0/(xs-1);
+    double dv = 1.0/(ys-1);
     int   p1, p2, p3, p4;
 
     for (int j=0; j<ys; j++) {
@@ -329,6 +308,9 @@ void  SculptMesh::GenerateMeshData(void)
 }
 
 
+//
+// 法線の継ぎ目の処理は SL Viewer (LLVolumeFace::createSide()) の sculpt 用の処理と同じ．
+//
 void  SculptMesh::ComputeTriNormals(int xs, int ys)
 {
     int tnum = (int)sculptTriIndex.size();
@@ -340,18 +322,40 @@ void  SculptMesh::ComputeTriNormals(int xs, int ys)
         normals[indx.n2] = normals[indx.n2] + normal;
         normals[indx.n3] = normals[indx.n3] + normal;
     }
-    int nnum = (int)normals.size();
-    for (int i=0; i<nnum; i++) normals[i] = normals[i].normalize();
 
-    // X方向境界（繋ぎ目）の処理
-    if (type != SCULPT_TYPE_PLANE) {
+    // 極（最初と最後の行）の法線を平均する
+    if (type==SCULPT_TYPE_SPHERE) {
+        int rows[2] = {0, ys-1};
+        for (int k=0; k<2; k++) {
+            int jj = rows[k]*xs;
+            Vector<double> average(0.0, 0.0, 0.0);
+            for (int i=0; i<xs; i++) average = average + normals[jj+i];
+            for (int i=0; i<xs; i++) normals[jj+i] = average;
+        }
+    }
+
+    // X方向の継ぎ目（各行の最初と最後）
+    if (type==SCULPT_TYPE_SPHERE || type==SCULPT_TYPE_TORUS || type==SCULPT_TYPE_CYLINDER) {
         for (int j=0; j<ys; j++) {
             int jj = j*xs;
-            Vector<double> normal = (normals[jj] + normals[xs-1+jj]).normalize();
+            Vector<double> normal = normals[jj] + normals[xs-1+jj];
             normals[jj] = normal;
             normals[xs-1+jj] = normal;
         }
     }
+
+    // Y方向の継ぎ目（最初と最後の行）
+    if (type==SCULPT_TYPE_TORUS) {
+        int last = (ys-1)*xs;
+        for (int i=0; i<xs; i++) {
+            Vector<double> normal = normals[i] + normals[last+i];
+            normals[i] = normal;
+            normals[last+i] = normal;
+        }
+    }
+
+    int nnum = (int)normals.size();
+    for (int i=0; i<nnum; i++) normals[i] = normals[i].normalize();
 
     return;
 }
@@ -456,150 +460,66 @@ void  SculptMesh::execScale(double x, double y, double z)
 ///////////////////////////////////////////////////////////////////////////////////////////////
 //
 
-/**
-　Sculpted Prim のスケールを決定する．
-
-*/
-int  SculptMesh::GetSculptScale(int width, int height)
+//
+// SL Viewer の LLProfile::genNGon() / LLPath::genNGon() が begin=0, end=1 で生成する点の数（浮動小数点の誤差も同じにする）
+//
+static int  sculpt_profile_points(int sides)
 {
-    int type = SCULPT_SIZE_OTHER;
-    int s, t;
-
-    // default
-    xshift = 0;
-    yshift = 0;
-    xbndry = TRUE;
-    ybndry = TRUE;
-
-    if (width ==0) width  = 1;
-    if (height==0) height = 1;
-
-    GetSculptResolution(width, height, &s, &t);
-
-    xscale = (int)(width /(double)s + 0.5);
-    yscale = (int)(height/(double)t + 0.5);
-    if (xscale==0) xscale = 1;
-    if (yscale==0) yscale = 1;
-    if (width*height<=8192) yshift = 1;
-    
-    // corrections
-    // 1024
-    if (width==32 && height==32) {
-        type = SCULPT_SIZE_32x32;
+    float step = 1.0f/(float)sides;
+    float t = step;
+    int   n = 1;
+    while (t<1.0f) {
+        n++;
+        t += step;
     }
-    // 4096
-    else if (width==64 && height== 64) {
-        type = SCULPT_SIZE_64x64;
-    }
-    else if (width==32 && height==128) {
-        type = SCULPT_SIZE_32x128;
-    }
-    else if (width==128 && height==32) {
-        type = SCULPT_SIZE_128x32;
-    }
-    else if (width==8 && height==512) {
-        type = SCULPT_SIZE_8x512;
-    }
-    else if (width==512 && height==8) {
-        type = SCULPT_SIZE_512x8;
-    }
-    else if (width==16 && height==256) {
-        type = SCULPT_SIZE_16x256;
-    }
-    else if (width==256 && height==16) {
-        type = SCULPT_SIZE_256x16;
-        ybndry = FALSE;
-    }
-    //8192
-     else if (width==64 && height==128) {
-        type = SCULPT_SIZE_64x128;
-        ybndry = FALSE;
-    }
-    else if (width==128 && height==64) {
-        type = SCULPT_SIZE_128x64;
-        ybndry = FALSE;
-    }
-    // 16348
-    else if (width==128 && height==128) {
-        type = SCULPT_SIZE_128x128;
-    }
-    else if (width==64 && height==256) {
-        type = SCULPT_SIZE_64x256;
-    }
-    else if (width==256 && height==64) {
-        type = SCULPT_SIZE_256x64;
-    }
-    else if (width==32 && height==512) {
-        type = SCULPT_SIZE_32x512;
-    }
-    else if (width==512 && height==32) {
-        type = SCULPT_SIZE_512x32;
-    }
-     else if (width==16 && height==1024) {
-        type = SCULPT_SIZE_16x1024;
-    }
-    else if (width==1024 && height==16) {
-        type = SCULPT_SIZE_1024x16;
-    }
-    // 65536
-    else if (width==256 && height==256) {
-        type = SCULPT_SIZE_256x256;
-    }
-    // 131972
-    else if (width==256 && height==512) {
-        type = SCULPT_SIZE_256x512;
-    }
-    else if (width==512 && height==256) {
-        type = SCULPT_SIZE_512x256;
-    }
-    // 262144
-    else if (width==512 && height==512) {
-        type = SCULPT_SIZE_512x512;
-    }
-    // 1048576
-    else if (width==1024 && height==1024) {
-        type = SCULPT_SIZE_1024x1024;
-    }
-    else {
-        PRINT_MESG("JBXL::GetSculptScale: WARNING: type = %d, size = (%d, %d), st = (%d, %d), scale = (%d, %d), shift = (%d, %d), boundary = (%d, %d)\n",
-                                      type, width, height, s, t, xscale, yscale, xshift, yshift, xbndry, ybndry);
-    }
-
-    DEBUG_MODE {
-        if (type!=SCULPT_SIZE_OTHER) {
-            PRINT_MESG("JBXL::GetSculptScale: WARNING: type = %d, size = (%d, %d), st = (%d, %d), scale = (%d, %d), shift = (%d, %d), boundary = (%d, %d)\n",
-                                      type, width, height, s, t, xscale, yscale, xshift, yshift, xbndry, ybndry);
-        }
-    }
-    return type;
+    float frac = (1.0f - (t - step))*(float)sides;
+    if (frac>0.0001f) n++;
+    return n;
 }
 
 
-
-void  SculptMesh::GetSculptResolution(int width, int height, int* s, int* t)
+static int  sculpt_path_points(int sides)
 {
-    int v = Min(1024, width*height/4);
-    double r = (double)width/(double)height;
-    *s = (int)(sqrt(v/r));
-    *s = Max(*s, 4);
-    *t = v/(*s);
-    *t = Max(*t, 4);
-    *s = v/(*t);
-    if (*s==0) *s = 1;
-    if (*t==0) *t = 1;
-    
-    int xs, ys;
-    if (width > height) {
-        xs = Max(*s, *t);
-        ys = Min(*s, *t);
+    float step = 1.0f/(float)sides;
+    float t = step;
+    t = ((int)(t*(float)sides))/(float)sides;
+    int   n = 1;
+    while (t<1.0f) {
+        n++;
+        t += step;
     }
-    else {
-        xs = Min(*s, *t);
-        ys = Max(*s, *t);
-    }
-    *s = xs;
-    *t = ys;
- 
+    return n + 1;
+}
+
+
+/**
+void  SculptMesh::GetSculptResolution(int width, int height, int* sizeS, int* sizeT)
+
+Sculpted Prim のメッシュの頂点数を決める．SL Viewer の sculpt_calc_mesh_resolution() (最高 LOD) と同じ．
+
+@param  width   画像の幅
+@param  height  画像の高さ
+@param[out] sizeS  path 方向（画像の縦方向）の頂点数
+@param[out] sizeT  profile 方向（画像の横方向）の頂点数
+*/
+void  SculptMesh::GetSculptResolution(int width, int height, int* sizeS, int* sizeT)
+{
+    const int max_vertices_lod = 32*32;        // SCULPT_REZ_4 (detail 4.0)
+    int max_vertices_map = width*height/4;
+
+    int vertices = max_vertices_lod;
+    if (max_vertices_map>0 && max_vertices_map<vertices) vertices = max_vertices_map;
+
+    float ratio = 1.0f;
+    if (width>0 && height>0) ratio = (float)width/(float)height;
+
+    int s = (int)(float)sqrt((float)vertices/ratio);
+    if (s<4) s = 4;
+    int t = vertices/s;
+    if (t<4) t = 4;
+    s = vertices/t;
+
+    *sizeS = sculpt_path_points(s);
+    *sizeT = sculpt_profile_points(t);
     return;
 }
-

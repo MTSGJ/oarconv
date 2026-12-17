@@ -168,8 +168,12 @@ void  PrimAngleList::MakeAngles(int sides, double sttAngle, double endAngle)
 
         int sttAngleIndex = (int)(sttAngle*sides);
         int endAngleIndex = sides;
-        if (endAngle<1.0) endAngleIndex = (int)(endAngle*sides) + 1;
-        if (endAngleIndex==sttAngleIndex) endAngleIndex++;
+        if (endAngle<1.0) {
+            endAngleIndex = (int)(endAngle*sides) + 1;
+            // 終端が角にちょうど重なる場合は，重複頂点（面積0の面）を作らない  by Fumi.Iseki
+            if (endAngle*sides - (endAngleIndex-1) < 1.0e-6) endAngleIndex--;
+        }
+        if (endAngleIndex<=sttAngleIndex) endAngleIndex = sttAngleIndex + 1;
 
         for (int index=sttAngleIndex; index<endAngleIndex+1; index++) {
             angles.push_back(srcAngles[index]);
@@ -1183,10 +1187,9 @@ void  PrimMesh::Extrude(int pathType)
                     //
                     // UVマップ 
                     int uIndex = whichVert;
-                    if (sides>4 && !hasHollow && uIndex<(int)layer.us.size()-1) uIndex++;
-                    if (shapeType==PRIM_TYPE_SPHERE || shapeType==PRIM_TYPE_CYLINDER) { // by Fumi.Iseki for deviation of Texture
-                        if (!hasHollow && hasProfileCut && uIndex>0) uIndex--;
-                    }
+                    // 中心頂点を飛ばす場合（sides>4, 空洞なし, カットなし）のみ us のインデックスを進める
+                    // (カットありの場合は sttVert で既に中心頂点を含めている)  by Fumi.Iseki for deviation of Texture
+                    if (sides>4 && !hasHollow && !hasProfileCut && uIndex<(int)layer.us.size()-1) uIndex++;
 
                     double u1 = layer.us[uIndex];
                     double u2 = 1.0;
