@@ -150,6 +150,36 @@ void  SculptMesh::set_type(int stype)
 }
 
 
+//
+// スカルプト画像の色の並び．offsetA: アルファチャンネルが先頭にある場合のオフセット，reverse: true なら BGR
+// サポートしていない色の形式の場合は false
+//
+static bool  sculpt_color_layout(MSGraph<uByte>& grd, int* offsetA, bool* reverse)
+{
+    int psize = grd.xs*grd.ys;
+    *offsetA = 0;
+    *reverse = false;
+
+    if (grd.color==GRAPH_COLOR_RGB || grd.color==GRAPH_COLOR_RGBA) {
+        // nop
+    }
+    else if (grd.color==GRAPH_COLOR_XRGB || grd.color==GRAPH_COLOR_ARGB) {
+        if (grd.zs==4) *offsetA = psize;
+    }
+    else if (grd.color==GRAPH_COLOR_BGR  || grd.color==GRAPH_COLOR_BGRA) {
+        *reverse = true;
+    }
+    else if (grd.color==GRAPH_COLOR_XBGR || grd.color==GRAPH_COLOR_ABGR) {
+        if (grd.zs==4) *offsetA = psize;
+        *reverse = true;
+    }
+    else {
+        return false;         // none supported color mode
+    }
+    return true;
+}
+
+
 MSGraph<double> SculptMesh::MakeSculptImage(MSGraph<uByte> grd)
 {
     MSGraph<double> sculpt;
@@ -161,26 +191,14 @@ MSGraph<double> SculptMesh::MakeSculptImage(MSGraph<uByte> grd)
     double pixScale = 1.0/255.0;   // SL Viewer: [0..255] -> [-0.5..0.5]
     int    offsetA = 0;            // アルファチャンネルが存在する場合のオフセット
     bool   reverse = false;        // true: BGR
-
-    //
-    if (grd.color==GRAPH_COLOR_RGB || grd.color==GRAPH_COLOR_RGBA) {
-        // nop
-    }
-    else if (grd.color==GRAPH_COLOR_XRGB || grd.color==GRAPH_COLOR_ARGB) {
-        if (grd.zs==4) offsetA = psize;
-    }
-    else if (grd.color==GRAPH_COLOR_BGR  || grd.color==GRAPH_COLOR_BGRA) {
-        reverse = true;
-    }
-    else if (grd.color==GRAPH_COLOR_XBGR || grd.color==GRAPH_COLOR_ABGR) {
-        if (grd.zs==4) offsetA = psize;
-        reverse = true;
-    }
-    else {
-        return sculpt;        // none supported color mode
-    }
+    if (!sculpt_color_layout(grd, &offsetA, &reverse)) return sculpt;
 
     sculpt.getm(grd.xs, grd.ys, 3);
+    if (sculpt.isNull()) {
+        PRINT_MESG("SculptMesh::MakeSculptImage(): ERROR: no more memory! (%d, %d)\n", grd.xs, grd.ys);
+        sculpt.state = SCULPT_IMAGE_ERROR;
+        return sculpt;
+    }
 
     for (int j=0; j<grd.ys; j++) {
         int offsetYS = j * grd.xs;
@@ -217,20 +235,27 @@ MSGraph<double> SculptMesh::MakeSculptImage(MSGraph<uByte> grd)
 //   ・sculptImage[j][i] の j は画像の上から下（SL の path 方向の逆順），i は画像の左から右．
 //   ・Viewer の reverse_horizontal (invert XOR mirror) は，列の並びは変えずに三角形の向き（invert）で処理する．
 //     UV も Viewer と同じく画像の列の位置に対応するので，結果は Viewer と同じになる．
+//   ・使用するのは高々 33x33 の画素なので，画像全体を変換（MakeSculptImage()）せずに，必要な画素だけを読む．
 //
 bool  SculptMesh::Image2Coords(MSGraph<uByte> grd)
 {
     if (grd.isNull() || grd.zs<3) return false;
 
-    MSGraph<double> sculpt = MakeSculptImage(grd);
-    if (sculpt.isNull()) return false;
+    int  offsetA = 0;           // アルファチャンネルが存在する場合のオフセット
+    bool reverse = false;       // true: BGR
+    if (!sculpt_color_layout(grd, &offsetA, &reverse)) return false;
 
-    int  width  = sculpt.xs;
-    int  height = sculpt.ys;
+    double pixScale = 1.0/255.0;   // SL Viewer: [0..255] -> [-0.5..0.5]
+    int  width  = grd.xs;
+    int  height = grd.ys;
     int  psize  = width*height;
 
     int  sizeS, sizeT;
     GetSculptResolution(width, height, &sizeS, &sizeT);
+    if (sizeS<2 || sizeT<2) {
+        PRINT_MESG("SculptMesh::Image2Coords(): WARNING: sculpt image is too small (%d, %d)\n", width, height);
+        return false;
+    }
 
     clear_image();
 
@@ -255,17 +280,24 @@ bool  SculptMesh::Image2Coords(MSGraph<uByte> grd)
                 else x = width - 1;
             }
 
-            int offset  = (int)x + (height - 1 - (int)y)*width; // Viewer の画像は Y方向が反転している
-            double rval = sculpt.gp[offset];                    // R
-            double gval = sculpt.gp[offset + psize];            // G
-            double bval = sculpt.gp[offset + psize*2];          // B
+            int offset  = (int)x + (height - 1 - (int)y)*width + offsetA;   // Viewer の画像は Y方向が反転している
+            double rval = (double)grd.gp[offset];               // R
+            double gval = (double)grd.gp[offset + psize];       // G
+            double bval = (double)grd.gp[offset + psize*2];     // B
+            if (reverse) {
+                double swap = rval;
+                rval = bval;
+                bval = swap;
+            }
+            rval = rval * pixScale - 0.5;
+            gval = gval * pixScale - 0.5;
+            bval = bval * pixScale - 0.5;
             //
             if (mirror) row.push_back(Vector<double>(-rval, gval, bval));
             else        row.push_back(Vector<double>( rval, gval, bval));
         }
         sculptImage.push_back(row);
     }
-    sculpt.free();
 
     DEBUG_MODE PRINT_MESG("SculptMesh::Image2Coords(): image size = (%d, %d), mesh size = (%d, %d)\n", width, height, sizeT, sizeS);
     return true;
@@ -533,6 +565,9 @@ Sculpted Prim のメッシュの頂点数を決める．SL Viewer の sculpt_cal
 @param  height  画像の高さ
 @param[out] sizeS  path 方向（画像の縦方向）の頂点数
 @param[out] sizeT  profile 方向（画像の横方向）の頂点数
+
+画像が小さすぎて path 方向の分割数が 0 になる場合（width*height/4 が 1〜3，2x2 や 3x3 の画像など）は，sizeS, sizeT に 0 を返す．
+SL Viewer でも分割数が 0 になり，正常なメッシュにならない．
 */
 void  SculptMesh::GetSculptResolution(int width, int height, int* sizeS, int* sizeT)
 {
@@ -551,6 +586,11 @@ void  SculptMesh::GetSculptResolution(int width, int height, int* sizeS, int* si
     if (t<4) t = 4;
     s = vertices/t;
 
+    // vertices が 4 未満の場合は s が 0 になる（0 で割ることになる）．
+    if (s<1) {
+        *sizeS = *sizeT = 0;
+        return;
+    }
     *sizeS = sculpt_path_points(s);
     *sizeT = sculpt_profile_points(t);
     return;

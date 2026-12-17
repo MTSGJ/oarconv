@@ -13,6 +13,10 @@
     use a placeholder sphere for sculpt maps larger than 4096 (same as the SL viewer)
     add the copyright notice and the license (SecondLifeViewer.License) of the Second Life Viewer Source Code
     make grass placement deterministic (random numbers seeded from the object UUID)
+    use a placeholder sphere for too small sculpt maps (2x2, 3x3 etc.: division by zero)
+    sample sculpt maps without converting the whole image, and check memory allocation
+    make the seed of grass placement independent of endianness and locale
+    fix glTF skins of shells without weights or without shared joints (JunkBox_Lib)
 
 1.8.6
     fix bug of Unity Editor extension

@@ -10,7 +10,7 @@
 #include "TreeTool.h"
 
 #include <random>
-#include <cctype>
+#include <cmath>
 
 
 using namespace jbxl;
@@ -267,26 +267,41 @@ MeshObjectData*  TreeTool::GenerateTree(PrimBaseShape pbs, int ndiv)
 
 //
 // 草の配置用の乱数．オブジェクトの UUID から初期値を決めるので，変換するたびに同じ配置になる．
-// std::mt19937 の出力列は規格で決まっているので，処理系に依らず同じ結果になる．
+// 初期値（ハッシュ値）は文字列と整数だけから計算し，std::mt19937 の出力列は規格で決まっているので，
+// 乱数の列は処理系に依らず同じになる．ただし，その後の座標の計算（回転など）の結果は，
+// 処理系（コンパイラや数学ライブラリ）によって最後の桁が異なる場合がある．
 //
+static unsigned int  fnv1a_byte(unsigned int hash, unsigned char c)
+{
+    hash ^= c;
+    hash *= 16777619u;
+    return hash;
+}
+
+
 static unsigned int  grass_random_seed(PrimBaseShape& pbs)
 {
     // FNV-1a (32bit)
     unsigned int hash = 2166136261u;
-    const char* key = (const char*)pbs.ObjectUUID.buf;
-    if (key==NULL || key[0]=='\0') key = (const char*)pbs.ObjectName.buf;     // UUID が無い場合
+    bool has_uuid = (pbs.ObjectUUID.buf!=NULL && pbs.ObjectUUID.buf[0]!='\0');
+    const char* key = has_uuid ? (const char*)pbs.ObjectUUID.buf : (const char*)pbs.ObjectName.buf;  // UUID が無い場合は名前
     if (key!=NULL) {
         for (const unsigned char* p=(const unsigned char*)key; *p!='\0'; p++) {
-            hash ^= (unsigned int)tolower(*p);
-            hash *= 16777619u;
+            unsigned char c = *p;
+            if (c>='A' && c<='Z') c = (unsigned char)(c - 'A' + 'a');     // 大文字小文字を区別しない（ロケールに依存しない）
+            hash = fnv1a_byte(hash, c);
         }
     }
-    if (pbs.ObjectUUID.buf==NULL || pbs.ObjectUUID.buf[0]=='\0') {          // UUID が無い場合は位置も使う
+    if (!has_uuid) {
+        // UUID が無い場合は位置も使う．1mm 単位の整数にして，下位バイトから順に使う（エンディアンに依存しない）
         double pos[3] = {pbs.affineTrans.getShiftX(), pbs.affineTrans.getShiftY(), pbs.affineTrans.getShiftZ()};
-        const unsigned char* p = (const unsigned char*)pos;
-        for (size_t i=0; i<sizeof(pos); i++) {
-            hash ^= p[i];
-            hash *= 16777619u;
+        for (int i=0; i<3; i++) {
+            long long ip = (long long)floor(pos[i]*1000.0 + 0.5);
+            unsigned long long up = (unsigned long long)ip;
+            for (int b=0; b<8; b++) {
+                hash = fnv1a_byte(hash, (unsigned char)(up & 0xff));
+                up >>= 8;
+            }
         }
     }
     return hash;

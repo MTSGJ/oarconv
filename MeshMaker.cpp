@@ -462,6 +462,11 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptJP2K(const char* jpegfile, int ty
     }
     else if (grd.zs>1) {
         tridata = TriPolygonDataFromSculptImage(grd, type, pnum);
+        if (tridata==NULL) {
+            // 小さすぎる画像など，メッシュを生成できない場合（SL Viewer でも正常なメッシュにならない）
+            PRINT_MESG("JBXL::TriPolygonDataFromSculptJP2K: WARNING: cannot generate sculpt mesh (%d, %d). use placeholder. [%s]\n", grd.xs, grd.ys, jpegfile);
+            tridata = GenerateGrayScaleSculpt(pnum);
+        }
     }
     else {
         tridata = GenerateGrayScaleSculpt(pnum);
