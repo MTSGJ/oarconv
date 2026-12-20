@@ -32,6 +32,7 @@ bool  jbxl::hasValidAlphaChannel(const char* texture, tList* resourceList)
 
     tList* pp = strncasecmp_tList(AlphaChannelList, (char*)inppath.buf, 0, 1);
     if (pp!=NULL) {
+        free_Buffer(&inppath);
         if (pp->ldat.lv) return true;
         else             return false;
     }
@@ -47,7 +48,7 @@ bool  jbxl::hasValidAlphaChannel(const char* texture, tList* resourceList)
         }
 
         // for PNG
-        if (!strcasecmp(extn, "png")) {
+        else if (!strcasecmp(extn, "png")) {
             PNGImage png = readPNGFile(path);
             MSGraph<uByte> vp = PNGImage2MSGraph<uByte>(png);
 

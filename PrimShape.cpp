@@ -332,7 +332,7 @@ void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base)
     char* sculptTex = get_xml_str_content_bystr(xml, "<Shape><SculptTexture><UUID>");
     SculptTexture = make_Buffer_bystr(sculptTex);
     char* entry = get_xml_str_content_bystr(xml, "<Shape><SculptEntry>");
-    if (!strcasecmp(entry, "true")) SculptEntry = true;
+    if (entry!=NULL && !strcasecmp(entry, "true")) SculptEntry = true;
     else                            SculptEntry = false;
 
     //
@@ -942,14 +942,21 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
     if (sno!=NULL) *sno = 0;
     if (xml==NULL) return NULL;
 
-    tList* lp = get_xml_node_list_bystr(xml, "<SceneObjectPart><Shape>");
+    tList* lptop = get_xml_node_list_bystr(xml, "<SceneObjectPart><Shape>");
+    tList* lp = lptop;
     int count = count_tList(lp);
-    if (count==0) return NULL;
+    if (count==0) {
+        del_tList(&lptop);
+        return NULL;
+    }
 
     // PrimBaseShape は仮想関数を持つので，確保した領域に placement new で構築してから複製する（代入では vptr が設定されない）．
     // 呼び出し側は shapes[i].free() と ::free(shapes) で解放する．
     PrimBaseShape* shapes = (PrimBaseShape*)malloc(count*sizeof(PrimBaseShape));
-    if (shapes==NULL) return NULL;
+    if (shapes==NULL) {
+        del_tList(&lptop);
+        return NULL;
+    }
     memset(shapes, 0, count*sizeof(PrimBaseShape));
 
     AffineTrans<double> base;   // ROOTプリムのアフィン変換
@@ -977,6 +984,7 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
         n++;
     }
     base.free();
+    del_tList(&lptop);
 
     if (sno!=NULL) *sno = count;
     return shapes;

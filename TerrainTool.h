@@ -102,13 +102,15 @@ public:
     void   ReadHeightData(const char* path);
 
     int    GenerateTexture(tList* assets, const char* outpath);
-    void   GenerateTerrain(const char* outpath, Vector<double> offset);
+    int    GenerateTerrain(const char* outpath, Vector<double> offset);    // 戻り値: 生成したサブリージョンのメッシュの数
 
     TerrainTexWeight  GetTextureWeight(int x, int y);
 
     int    GetDioramaMode(void);
     MSGraph<uByte>  GenerateDioramaTexture (MSGraph<uByte>* vp, int mode);
     MSGraph<uByte>  GenerateWeightedTexture(MSGraph<uByte>* vp);
+
+    uByte  WeightedTexturePixel(MSGraph<uByte>* vp, int i, int j, int k, int x_lsize, int y_lsize);   // 重み付けテクスチャの 1画素
 };
 
 

@@ -2,6 +2,7 @@
 #include "MeshMaker.h"
 
 #include <new>
+#include <climits>
 
 using namespace jbxl;
 
@@ -42,6 +43,7 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
         char* path = get_resource_path((char*)param.sculptTexture.buf, resourceList);
         if (path==NULL) {
             PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: No such file: %s\n", (char*)param.sculptTexture.buf);
+            param.free();
             return NULL;
         }
         DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: tridata from TriPolygonDataFromLLMeshFile()\n");
@@ -54,6 +56,7 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
         char* path = get_resource_path((char*)param.sculptTexture.buf, resourceList);
         if (path==NULL) {
             PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: No such file: %s\n", (char*)param.sculptTexture.buf);
+            param.free();
             return NULL;
         }
         DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: tridata from TriPolygonDataFromSculptJP2K()\n");
@@ -288,7 +291,7 @@ ContourBaseData*  jbxl::ContourBaseDataFromSculptJP2K(const char* jpegfile, int 
     char* extn = get_file_extension(jpegfile);
 
     // PNG
-    if (!strcasecmp(extn, "png")) {
+    if (extn!=NULL && !strcasecmp(extn, "png")) {
         PNGImage png = readPNGFile(jpegfile);
         if (png.state>=0) {
             DEBUG_MODE PRINT_MESG("JBXL::ContourBaseDataFromSculptJP2K: PNG size = (%d, %d, %d)\n", png.xs, png.ys, png.col);
@@ -300,7 +303,7 @@ ContourBaseData*  jbxl::ContourBaseDataFromSculptJP2K(const char* jpegfile, int 
         png.free();
     }
     // TGA
-    else if (!strcasecmp(extn, "tga")) {
+    else if (extn!=NULL && !strcasecmp(extn, "tga")) {
         TGAImage tga = readTGAFile(jpegfile);
         if (tga.state>=0) {
             DEBUG_MODE PRINT_MESG("JBXL::ContourBaseDataFromSculptJP2K: TGA size = (%d, %d, %d)\n", tga.xs, tga.ys, tga.col);
@@ -370,6 +373,7 @@ ContourBaseData*  jbxl::ContourBaseDataFromSculptImage(MSGraph<uByte> grd, int t
 
         facetdata = new ContourBaseData(inum, cnum);
         if (!facetdata->getm()) {
+            freeContourBaseData(facetdata);
             sculptMesh.free();
             return NULL;
         }
@@ -420,7 +424,7 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptJP2K(const char* jpegfile, int ty
     char* extn = get_file_extension(jpegfile);
 
     // PNG
-    if (!strcasecmp(extn, "png")) {
+    if (extn!=NULL && !strcasecmp(extn, "png")) {
         PNGImage png = readPNGFile(jpegfile);
         if (png.state>=0) {
             DEBUG_MODE PRINT_MESG("JBXL::ContourBaseDataFromSculptJP2K: PNG size = (%d, %d, %d)\n", png.xs, png.ys, png.col);
@@ -432,7 +436,7 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptJP2K(const char* jpegfile, int ty
         png.free();
     }
     // TGA
-    else if (!strcasecmp(extn, "tga")) {
+    else if (extn!=NULL && !strcasecmp(extn, "tga")) {
         TGAImage tga = readTGAFile(jpegfile);
         if (tga.state>=0) {
             DEBUG_MODE PRINT_MESG("JBXL::ContourBaseDataFromSculptJP2K: TGA size = (%d, %d, %d)\n", tga.xs, tga.ys, tga.col);
@@ -604,8 +608,10 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
         while (pp!=NULL) {
             if (pp->next!=NULL) {
                 char* ptr = (char*)malloc(pp->next->ldat.key.vldsz + 1);
-                memcpy(ptr, pp->next->ldat.key.buf, pp->next->ldat.key.vldsz + 1);
-                skin_joint->joint_names.set_value(joint_num, ptr);
+                if (ptr!=NULL) {
+                    memcpy(ptr, pp->next->ldat.key.buf, pp->next->ldat.key.vldsz + 1);
+                    skin_joint->joint_names.set_value(joint_num, ptr);
+                }
                 joint_num++;
             }
             pp = pp->ysis;
@@ -645,9 +651,9 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
     // inverse_bind_matrix
     int joint_idx = 0;
     tList* invbind = get_xml_node_list_bystr(skin, "<map><key>inverse_bind_matrix</key><array><array>");
-    if (invbind!=NULL) {
+    if (invbind!=NULL && skin_joint->inverse_bind!=NULL) {
         tList* joint = invbind->altp;
-        while (joint!=NULL) {
+        while (joint!=NULL && joint_idx<skin_joint->num_joints) {   // joint_names より多い行列は無視する
             if (joint->next!=NULL) {
                 int idx = 0;
                 tList* pp = joint->next;
@@ -671,9 +677,9 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
     // alt_inverse_bind_matrix
     joint_idx = 0;
     invbind = get_xml_node_list_bystr(skin, "<map><key>alt_inverse_bind_matrix</key><array><array>");
-    if (invbind!=NULL) {
+    if (invbind!=NULL && skin_joint->alt_inverse_bind!=NULL) {
         tList* joint = invbind->altp;
-        while (joint!=NULL) {
+        while (joint!=NULL && joint_idx<skin_joint->num_joints) {   // joint_names より多い行列は無視する
             if (joint->next!=NULL) {
                 int idx = 0;
                 tList* pp = joint->next;
@@ -721,8 +727,8 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
         print_Matrix(stdout, skin_joint->alt_inverse_bind[j]);
         printf("=============================\n");
     }
-    del_all_xml(&skin);
 */
+    del_all_xml(&skin);
 
     return skin_joint; 
 }
@@ -860,6 +866,10 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
         DEBUG_MODE PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: start setup tridata (%d/%d).\n", facet+1, facet_num);
         //
         int joints_num = 0;
+        if (lpidx==NULL || lppos==NULL || lpidx->altp==NULL || lppos->altp==NULL) {
+            PRINT_MESG("WARNING: TriPolygonDataFromLLMesh: invalid facet data! (%d)\n", facet);
+            break;
+        }
         idx = decode_base64_Buffer(lpidx->altp->ldat.key);
         pos = decode_base64_Buffer(lppos->altp->ldat.key);
         int polygon_num = idx.vldsz/6;
@@ -875,12 +885,15 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
         }
         //
         for (int tri=0; tri<polygon_num; tri++) {   // ポリゴンループ
-            tridata[tri_num].polygonNum = facet;
-            //
             // INDEX
+            bool valid_index = true;
             for (int vtx=0; vtx<3; vtx++) {
                 index[vtx] = ushort_from_little_endian(idx.buf + 6*tri + 2*vtx);  // 頂点インデックス（頂点番号）
+                if ((int)index[vtx]>=vertex_num) valid_index = false;
             }
+            if (!valid_index) continue;             // 頂点データの範囲外を指すポリゴンは無視する
+            //
+            tridata[tri_num].polygonNum = facet;
             // POSITION
             for (int vtx=0; vtx<3; vtx++) {
                 tridata[tri_num].vertex[vtx].x = LLMeshUint16toFloat(pos.buf + 6*index[vtx] + 0, pos_max[facet].x, pos_min[facet].x);
@@ -888,7 +901,7 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
                 tridata[tri_num].vertex[vtx].z = LLMeshUint16toFloat(pos.buf + 6*index[vtx] + 4, pos_max[facet].z, pos_min[facet].z);
             }
             // NORMAL
-            if (nrm.buf!=NULL) {
+            if (nrm.buf!=NULL && nrm.vldsz>=6*vertex_num) {
                 tridata[tri_num].has_normal = true;
                 for (int vtx=0; vtx<3; vtx++) {
                     tridata[tri_num].normal[vtx].x = (float)ushort_from_little_endian(nrm.buf + 6*index[vtx] + 0)/SWORDMAX - 1.0f;
@@ -897,7 +910,7 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
                 }
             }
             // UVMAP
-            if (tex.buf!=NULL) {
+            if (tex.buf!=NULL && tex.vldsz>=4*vertex_num) {
                 tridata[tri_num].has_texcrd = true;
                 for (int vtx=0; vtx<3; vtx++) {
                     tridata[tri_num].texcrd[vtx].u = LLMeshUint16toFloat(tex.buf + 4*index[vtx] + 0, tex_max[facet].u, tex_min[facet].u);
@@ -905,7 +918,7 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
                 }
             }
             // WEIGHT
-            if (wgt.buf!=NULL && joints_num>0) {
+            if (wgt.buf!=NULL && weight!=NULL && joints_num>0) {
                 tridata[tri_num].has_weight = true;
                 for (int vtx=0; vtx<3; vtx++) {     // 3角形を形成する頂点
                     tridata[tri_num].weight[vtx].init(joints_num);
@@ -976,7 +989,7 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMeshFile(const char* filename, int* f
     *fnum = *pnum = 0;
 
     size_t sz = file_size(filename);
-    if (sz<=0) return NULL;
+    if (sz==0 || sz>(size_t)INT_MAX) return NULL;     // file_size() はエラーの場合 (unsigned long)-1, -2 を返す
 
     uByte* buf = (uByte*)malloc(sz);
     if (buf==NULL) return NULL;
@@ -988,8 +1001,12 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMeshFile(const char* filename, int* f
         freeNull(buf);
         return NULL;
     }
-    fread(buf, sz, 1, fp);
+    size_t rdsz = fread(buf, sz, 1, fp);
     fclose(fp);
+    if (rdsz!=1) {
+        freeNull(buf);
+        return NULL;
+    }
 
     int facet_num, tri_num;
     TriPolygonData* tridata = TriPolygonDataFromLLMesh(buf, (int)sz, &facet_num, &tri_num);
@@ -1105,6 +1122,11 @@ Vector<float>*  jbxl::GetLLMeshPositionDomainMaxMin(tXML* xml, int facet, bool m
     while (count<facet && lp!=NULL) {
         if (lp->altp!=NULL) {
             tList* lpreal = lp->altp;
+            if (lpreal->next==NULL || lpreal->ysis==NULL || lpreal->ysis->next==NULL ||
+                lpreal->ysis->ysis==NULL || lpreal->ysis->ysis->next==NULL) {      // 壊れたデータ: デフォルト値のまま
+                PRINT_MESG("WARNING: GetLLMeshPositionDomainMaxMin: invalid PositionDomain data!\n");
+                break;
+            }
             vect[count].x = (float)atof((char*)lpreal->next->ldat.key.buf);
             vect[count].y = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
             vect[count].z = (float)atof((char*)lpreal->ysis->ysis->next->ldat.key.buf);
@@ -1180,6 +1202,10 @@ UVMap<float>*  jbxl::GetLLMeshTexCoordDomainMaxMin(tXML* xml, int facet, bool ma
     while (count<facet && lp!=NULL) {
         if (lp->altp!=NULL) {
             tList* lpreal = lp->altp;
+            if (lpreal->next==NULL || lpreal->ysis==NULL || lpreal->ysis->next==NULL) {   // 壊れたデータ: デフォルト値のまま
+                PRINT_MESG("WARNING: GetLLMeshTexCoordDomainMaxMin: invalid TexCoord0Domain data!\n");
+                break;
+            }
             float u = (float)atof((char*)lpreal->next->ldat.key.buf);
             float v = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
             if      (u> 1.0e10) u =  1.0;
@@ -1256,6 +1282,7 @@ ContourBaseData*  jbxl::ContourBaseDataFromTerrainImage(MSGraph<float> grd, Vect
 
     ContourBaseData* facetdata = new ContourBaseData(inum, cnum);
     if (!facetdata->getm()) {
+        freeContourBaseData(facetdata);
         terrainMesh.free();
         return NULL;
     }
@@ -1294,7 +1321,7 @@ ContourBaseData*  jbxl::ContourBaseDataFromTerrainR32(char* r32file, int xsize, 
 
     size_t sz = file_size(r32file);
     if ((int)sz!=xsize*ysize*4) {
-        PRINT_MESG("JBXL::ContourBaseDataFromTerrainR32: ERROR: file size missmatch %d != %dx%dx4\n", xsize, ysize, sz);
+        PRINT_MESG("JBXL::ContourBaseDataFromTerrainR32: ERROR: file size missmatch %d != %dx%dx4\n", (int)sz, xsize, ysize);
         return NULL;
     }
 
@@ -1304,7 +1331,10 @@ ContourBaseData*  jbxl::ContourBaseDataFromTerrainR32(char* r32file, int xsize, 
 
     MSGraph<float> grd;
     grd.getm(xsize, ysize);
-    if (grd.isNull()) return NULL;
+    if (grd.isNull()) {
+        fclose(fp);
+        return NULL;
+    }
 
     fread(grd.gp, grd.xs*grd.ys*sizeof(float), 1, fp);
     fclose(fp);
@@ -1393,7 +1423,7 @@ TriPolygonData*  jbxl::TriPolygonDataFromTerrainR32(char* r32file, int* pnum, in
 
     size_t sz = file_size(r32file);
     if ((int)sz!=xsize*ysize*4) {
-        PRINT_MESG("JBXL::TriPolygonDataFromTerrainR32: ERROR: file size missmatch %d != %dx%dx4\n", xsize, ysize, sz);
+        PRINT_MESG("JBXL::TriPolygonDataFromTerrainR32: ERROR: file size missmatch %d != %dx%dx4\n", (int)sz, xsize, ysize);
         return NULL;
     }
 
@@ -1403,7 +1433,10 @@ TriPolygonData*  jbxl::TriPolygonDataFromTerrainR32(char* r32file, int* pnum, in
 
     MSGraph<float> grd;
     grd.getm(xsize, ysize);
-    if (grd.isNull()) return NULL;
+    if (grd.isNull()) {
+        fclose(fp);
+        return NULL;
+    }
 
     fread(grd.gp, grd.xs*grd.ys*sizeof(float), 1, fp);
     fclose(fp);

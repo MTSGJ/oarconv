@@ -55,6 +55,11 @@ CBREPFrame::CBREPFrame()
 
 CBREPFrame::~CBREPFrame()
 {
+	// OnCreate() で new したツールバー（CToolBar は自動では delete されない）
+	if (toolBar!=NULL) {
+		delete toolBar;
+		toolBar = NULL;
+	}
 }
 
 

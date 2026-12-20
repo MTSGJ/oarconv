@@ -9,6 +9,11 @@
 #include "OARTool.h"
 
 #include <new>
+#include <climits>
+
+#ifndef WIN32
+    #include <fcntl.h>
+#endif
 
 
 using namespace jbxl;
@@ -46,6 +51,9 @@ void  OARTool::init(void)
     assetsFiles     = NULL;     // Files list in assets  
     objectsFiles    = NULL;     // Files list in objects
 
+    tarPrefix       = init_Buffer();                // 最後に ExtractTar() で展開したディレクトリ
+    memset(&tarInfo, 0, sizeof(OARTarInfo));        // 今回の tar から書き込んだ OAR データの数
+
     forUE           = false;    // for UE
     forUnity4       = false;    // for Unity v4.x
     forUnity5       = false;    // for Unity v5.x
@@ -76,6 +84,8 @@ void  OARTool::free(void)
     clear_list();
     //
     free_Buffer(&regionName);
+    free_Buffer(&tarPrefix);
+    memset(&tarInfo, 0, sizeof(OARTarInfo));
 }
 
 
@@ -331,6 +341,76 @@ void  OARTool::ChangePathInfo(const char* oardir, const char* outdir, const char
 }
 
 
+//
+// path が既存のディレクトリなら true（シンボリックリンク先のディレクトリを含む）．
+//
+static bool  output_dir_exist(const char* path)
+{
+    if (path==NULL || path[0]=='\0') return false;
+#ifdef WIN32
+    DWORD attr = GetFileAttributesA(path);
+    return (attr!=INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
+#else
+    struct stat st;
+    return (stat(path, &st)==0 && S_ISDIR(st.st_mode));
+#endif
+}
+
+
+//
+// ディレクトリのパスを比較用に整える（'\' を '/' にし，末尾を 1つの '/' にする）．失敗した場合は buf==NULL．
+//
+static Buffer  tar_dir_key(const char* path)
+{
+    Buffer key = init_Buffer();
+    if (path==NULL || path[0]=='\0') return key;
+
+    key = make_Buffer_bystr(path);
+    if (key.buf==NULL) return key;
+    for (int i=0; i<key.vldsz; i++) if (key.buf[i]=='\\') key.buf[i] = '/';
+    while (key.vldsz>1 && key.buf[key.vldsz-1]=='/') key.buf[--key.vldsz] = '\0';
+    if (cat_s2Buffer("/", &key)<0) free_Buffer(&key);
+    return key;
+}
+
+
+//
+// パスやエントリ名の比較．Windows では大文字小文字を区別しない．
+//
+static bool  tar_name_equal(const char* s1, const char* s2, size_t n)
+{
+#ifdef WIN32
+    return _strnicmp(s1, s2, n)==0;
+#else
+    return strncmp(s1, s2, n)==0;
+#endif
+}
+
+
+//
+// リージョンサイズ（10進数）を読む．前後の空白は許す．
+// 数値でない，数値の後に余分な文字がある，0以下，int の範囲外の場合は false を返す．
+//
+static bool  parse_region_size(const char* str, int* size)
+{
+    if (str==NULL || size==NULL) return false;
+
+    while (*str==' ' || *str=='\t' || *str=='\r' || *str=='\n') str++;
+    if (*str<'0' || *str>'9') return false;
+
+    errno = 0;
+    char* end = NULL;
+    long long val = strtoll(str, &end, 10);
+    if (errno==ERANGE || end==str) return false;
+    while (*end==' ' || *end=='\t' || *end=='\r' || *end=='\n') end++;
+    if (*end!='\0') return false;
+    if (val<=0 || val>INT_MAX) return false;
+
+    *size = (int)val;
+    return true;
+}
+
+
 /**
 入力用データ（OAR）の一部を読み込んで，情報を得る．
 OARデータでない場合は false を返す．
@@ -355,6 +435,20 @@ bool  OARTool::GetDataInfo()
 {
     clear_list();
     PRINT_MESG("OARTool::GetDataInfo: read OAR files from %s\n", pathOAR.buf);
+
+    // 直前に ExtractTar() で展開したディレクトリなら，必要なデータが今回の tar から得られたことを確認する．
+    // 展開先は上書きするため，以前に展開したファイルが残っている場合がある．
+    bool fromTar = false;
+    if (tarPrefix.buf!=NULL && pathOAR.buf!=NULL) {
+        Buffer key = tar_dir_key((char*)pathOAR.buf);
+        if (key.buf!=NULL && key.vldsz==tarPrefix.vldsz && tar_name_equal((char*)key.buf, (char*)tarPrefix.buf, (size_t)key.vldsz)) fromTar = true;
+        free_Buffer(&key);
+    }
+    if (fromTar && (!tarInfo.archive || tarInfo.settings==0 || tarInfo.terrains==0)) {
+        PRINT_MESG("OARTool::GetDataInfo: ERROR: required OAR data is not extracted from the OAR file. (archive.xml: %d, settings: %d, terrains: %d)\n",
+                                                                         tarInfo.archive ? 1 : 0, tarInfo.settings, tarInfo.terrains);
+        return false;
+    }
     //
     // archive.xml
     Buffer arc_path = dup_Buffer(pathOAR);
@@ -371,10 +465,16 @@ bool  OARTool::GetDataInfo()
         if (xysize!=NULL) {
             char* xstrsz = awk(xysize, ',', 1);
             char* ystrsz = awk(xysize, ',', 2);
-            xsize = atoi(xstrsz);
-            ysize = atoi(ystrsz);
-            ::free(xstrsz);
-            ::free(ystrsz);
+            int xs = 0, ys = 0;
+            if (parse_region_size(xstrsz, &xs) && parse_region_size(ystrsz, &ys) && (long long)xs*ys<=INT_MAX/(long long)sizeof(float)) {
+                xsize = xs;
+                ysize = ys;
+            }
+            else {
+                PRINT_MESG("OARTool::GetDataInfo: WARNING: invalid region size [%s]. use (%d, %d)\n", xysize, xsize, ysize);
+            }
+            if (xstrsz!=NULL) ::free(xstrsz);
+            if (ystrsz!=NULL) ::free(ystrsz);
         }
         del_all_xml(&arc_xml);
     }
@@ -446,6 +546,23 @@ bool  OARTool::GetDataInfo()
 
     terrainNum = tnum;      // number of terrains
 
+    // settings と terrains は，名前順の一覧の先頭から順に組にして使う（ReadTerrainData()）．
+    // 組になる名前が一致しない場合（以前の展開データが混在している場合など）は警告する．
+    if (snum!=tnum) {
+        PRINT_MESG("OARTool::GetDataInfo: WARNING: numbers of settings (%d) and terrains (%d) are different.\n", snum, tnum);
+    }
+    tList* lps = settingsFiles;
+    tList* lpt = terrainsFiles;
+    while (lps!=NULL && lpt!=NULL) {
+        if (lps->ldat.key.buf==NULL || lpt->ldat.key.buf==NULL ||
+            !tar_name_equal((char*)lps->ldat.key.buf, (char*)lpt->ldat.key.buf, strlen((char*)lps->ldat.key.buf)+1)) {
+            PRINT_MESG("OARTool::GetDataInfo: WARNING: settings [%s] is paired with terrain [%s].\n",
+                        lps->ldat.key.buf!=NULL ? (char*)lps->ldat.key.buf : "", lpt->ldat.key.buf!=NULL ? (char*)lpt->ldat.key.buf : "");
+        }
+        lps = lps->next;
+        lpt = lpt->next;
+    }
+
     // Landdata Files
     Buffer lnd_path = dup_Buffer(pathOAR);
     #ifdef WIN32
@@ -472,7 +589,14 @@ bool  OARTool::GetDataInfo()
     #else
         cat_s2Buffer("objects/",  &obj_path);
     #endif
-    objectsFiles = get_dir_files_rcsv((char*)obj_path.buf);
+    // 一覧の取得の途中でエラーになった場合は，一部のオブジェクトだけを変換しないように中止する．
+    // objects ディレクトリが無い（開けない）場合は，従来どおりオブジェクト無しとする．
+    int oret = get_dir_files_rcsv_checked((char*)obj_path.buf, &objectsFiles);
+    if (oret!=JBXL_NORMAL && oret!=JBXL_DIR_OPEN_ERROR) {
+        PRINT_MESG("OARTool::GetDataInfo: ERROR: failed to read objects directory [%s] (%d)\n", (char*)obj_path.buf, oret);
+        free_Buffer(&obj_path);
+        return false;
+    }
     free_Buffer(&obj_path);
 
     objectsNum = 0;
@@ -498,16 +622,17 @@ bool  OARTool::GetDataInfo()
     Buffer* dirs = awk_Buffer_dim(pathAST, ':');
 #endif
     if (dirs != NULL) {
-        int num = dirs->state;
+        int num = dirs->state;          // 要素の state に配列長が入っている．個々の要素は del_Buffer_dim() で解放する
         for (int i = 0; i < num; i++) {
+            if (dirs[i].buf==NULL || dirs[i].buf[0]=='\0') continue;      // 空の項目
 #ifdef WIN32
             if (dirs[i].buf[strlen((char*)dirs[i].buf) - 1] != '\\') cat_s2Buffer("\\", &dirs[i]);
 #else
             if (dirs[i].buf[strlen((char*)dirs[i].buf) - 1] != '/') cat_s2Buffer("/", &dirs[i]);
 #endif
             assetsFiles = add_resource_list((char*)dirs[i].buf, 36, assetsFiles, extn, 2);  // 後優先（上書きモード）
-            free_Buffer(&dirs[i]);
         }
+        del_Buffer_dim(&dirs);
     }
 
     //
@@ -520,6 +645,14 @@ bool  OARTool::GetDataInfo()
     assetsFiles = add_resource_list((char*)ast_path.buf, 36, assetsFiles, extn, 1);    // 前優先．36 is length of GUID
     free_Buffer(&ast_path);
     del_tList(&extn);
+
+    // 展開先のデータファイルの数が今回の tar より多い（以前の展開データが混ざっている）．
+    // ファイル数の比較なので，数が同じなら混在していても検出しない．
+    if (fromTar && (snum>tarInfo.settings || tnum>tarInfo.terrains || objectsNum>tarInfo.objects)) {
+        PRINT_MESG("OARTool::GetDataInfo: WARNING: %s has more data files than the OAR file. old extracted data may be mixed.\n", (char*)pathOAR.buf);
+        PRINT_MESG("OARTool::GetDataInfo: WARNING: settings: %d (OAR %d), terrains: %d (OAR %d), objects: %d (OAR %d)\n",
+                                        snum, tarInfo.settings, tnum, tarInfo.terrains, objectsNum, tarInfo.objects);
+    }
 
     //
     DEBUG_MODE {
@@ -636,6 +769,11 @@ void  OARTool::MakeOutputFolder(void)
         }
         */
     }
+    // STL: 地形の STL を Terrains フォルダに出力する（テクスチャは使わないので，テクスチャ用のフォルダは作らない）．
+    // オブジェクトの STL は従来どおり出力先のフォルダ（pathOUT）に出力する．
+    else if (dataFormat==JBXL_3D_FORMAT_STL_A || dataFormat==JBXL_3D_FORMAT_STL_B) {
+        makeFolders((char*)pathTRR.buf, NULL);
+    }
 
     return;
 }
@@ -654,101 +792,724 @@ void  OARTool::RmTextureFolder(void)
 Buffer  OARTool::ExtractOAR(Buffer oarfile, mode_t mode)
 {
     Buffer inpdir = init_Buffer();
+    if (oarfile.buf==NULL) return inpdir;
     //
     Buffer enc = read_Buffer_file((char*)oarfile.buf);
     if (enc.vldsz>0) {
         PRINT_MESG("OARTool::ExtractOAR: Extracting OAR file... (%s)\n", (char*)oarfile.buf);
         Buffer dec = gz_decode_data(enc);
         free_Buffer(&enc);
-        if (dec.vldsz>0) {
+        if (dec.state<0) {
+            // gz_decode_data() は解凍に失敗しても，解凍できたところまでのデータを返す
+            PRINT_MESG("OARTool::ExtractOAR: ERROR: failed to decode gzip data. (%s)\n", (char*)oarfile.buf);
+        }
+        else if (dec.vldsz>0) {
             inpdir = dup_Buffer(oarfile);
             del_file_extension_Buffer(&inpdir);
-            if (inpdir.buf[inpdir.vldsz-1]!='/') cat_s2Buffer("/", &inpdir);
-            int ret = ExtractTar(dec, inpdir, mode);
-            if (ret<0) {
+            if (inpdir.buf!=NULL && inpdir.vldsz>0) {
+                if (inpdir.buf[inpdir.vldsz-1]!='/') cat_s2Buffer("/", &inpdir);
+                int ret = ExtractTar(dec, inpdir, mode);
+                if (ret<0) {
+                    PRINT_MESG("OARTool::ExtractOAR: ERROR: failed to extract OAR file (%d). (%s)\n", ret, (char*)oarfile.buf);
+                    free_Buffer(&inpdir);
+                    inpdir = init_Buffer();
+                }
+                else if (!tarInfo.archive || tarInfo.settings==0 || tarInfo.terrains==0) {
+                    // 今回の OAR に必要なデータが無い（展開先に以前のデータが残っていても使わない）
+                    PRINT_MESG("OARTool::ExtractOAR: ERROR: required OAR data is not found in %s (archive.xml: %d, settings: %d, terrains: %d)\n",
+                                        (char*)oarfile.buf, tarInfo.archive ? 1 : 0, tarInfo.settings, tarInfo.terrains);
+                    free_Buffer(&inpdir);
+                    inpdir = init_Buffer();
+                }
+            }
+            else {
                 free_Buffer(&inpdir);
                 inpdir = init_Buffer();
             }
         }
         free_Buffer(&dec);
     }
+    else {
+        free_Buffer(&enc);
+    }
     return inpdir;
 }
 
 
+///////////////////////////////////////////////////////////////////////////////////////
+// TAR
+//
+//   OARTool::CountTarFiles() と OARTool::ExtractTar() は，次の補助関数で同じ検証を行う．
+//   ファイル名に使えない文字を含むリージョン名に対応するため，独自に展開する（tar32/64.dll は使用しない）．
+//
+
+#define  TAR_BLOCK_SIZE     512
+
+#define  TAR_ENTRY_READ     1       // エントリを読んだ
+#define  TAR_ENTRY_END      0       // 終端ブロックに達した
+
+#define  TAR_TYPE_FILE      0       // 通常ファイル
+#define  TAR_TYPE_DIR       1       // ディレクトリ
+#define  TAR_TYPE_LONGNAME  2       // GNU Long Link（長いファイル名）
+#define  TAR_TYPE_LONGLINK  3       // GNU Long Link（長いリンク先名）
+#define  TAR_TYPE_PAX       4       // POSIX pax 拡張ヘッダ（未対応）
+#define  TAR_TYPE_OTHER     5       // リンク，デバイスなど（未対応）
+
+
+//
+// tar の数値フィールド（8進数）を読む．
+// 先頭の空白を許し，数字の後は NUL または空白だけを許す．
+// 数字が無い，不正な文字を含む，GNU の base-256 表現（未対応）の場合は false を返す．
+//
+static bool  tar_parse_octal(const char* field, size_t length, unsigned long long* value)
+{
+    if (field==NULL || length==0 || value==NULL) return false;
+    if (((unsigned char)field[0]) & 0x80) return false;         // base-256 表現は未対応
+
+    size_t i = 0;
+    while (i<length && field[i]==' ') i++;
+    size_t start = i;
+    unsigned long long result = 0;
+    while (i<length && field[i]>='0' && field[i]<='7') {
+        if (result>(ULLONG_MAX>>3)) return false;
+        result = (result<<3) + (unsigned long long)(field[i]-'0');
+        i++;
+    }
+    if (i==start) return false;
+    while (i<length && (field[i]==' ' || field[i]=='\0')) i++;
+    if (i!=length) return false;
+
+    *value = result;
+    return true;
+}
+
+
+static bool  tar_is_zero_block(const unsigned char* block, size_t length)
+{
+    for (size_t i=0; i<length; i++) {
+        if (block[i]!='\0') return false;
+    }
+    return true;
+}
+
+
+//
+// ヘッダのチェックサムを検査する．符号なし（POSIX）と符号付き（古い実装）の和のどちらかに一致すればよい．
+//
+static bool  tar_check_sum(const unsigned char* block)
+{
+    Tar_Header  header;
+    memcpy(&header, block, sizeof(Tar_Header));
+
+    unsigned long long chksum = 0;
+    if (!tar_parse_octal(header.checksum, sizeof(header.checksum), &chksum)) return false;
+
+    size_t offset = (size_t)(header.checksum - (char*)&header);
+    unsigned long long usum = 0;
+    long long ssum = 0;
+    for (size_t i=0; i<TAR_BLOCK_SIZE; i++) {
+        unsigned char cc = block[i];
+        if (i>=offset && i<offset+sizeof(header.checksum)) cc = ' ';
+        usum += cc;
+        ssum += (signed char)cc;
+    }
+    if (chksum==usum) return true;
+    if (ssum>=0 && chksum==(unsigned long long)ssum) return true;
+    return false;
+}
+
+
+//
+// pos の位置の tar エントリを 1つ読む．
+// 戻り値: TAR_ENTRY_READ  エントリを読んだ．*pos は次のエントリの位置．*data はペイロードの位置，*len はその長さ．
+//         TAR_ENTRY_END   終端ブロック（全て 0 のブロック）に達した．
+//         負数            壊れたデータ．
+//
+static int  tar_next_entry(const unsigned char* buf, size_t total, size_t* pos, Tar_Header* header, size_t* data, size_t* len)
+{
+    if (buf==NULL || pos==NULL || header==NULL || data==NULL || len==NULL || *pos>total) return JBXL_ARGS_ERROR;
+
+    size_t remain = total - *pos;
+    if (remain<TAR_BLOCK_SIZE) {
+        // PRINT_MESG は if 文に展開される場合があるため，波括弧で囲む
+        if (remain==0) {
+            PRINT_MESG("OARTool: ERROR: tar end-of-archive block is not found (truncated data?)\n");
+        }
+        else {
+            PRINT_MESG("OARTool: ERROR: incomplete tar block at the end of data (%zu bytes)\n", remain);
+        }
+        return JBXL_INCOMPLETE;
+    }
+
+    const unsigned char* block = buf + *pos;
+    if (tar_is_zero_block(block, TAR_BLOCK_SIZE)) {
+        // 終端ブロック．以降は 0 のパディングのはず（GNU tar と同じく，以降のデータは無視する）
+        if (!tar_is_zero_block(block + TAR_BLOCK_SIZE, remain - TAR_BLOCK_SIZE)) {
+            PRINT_MESG("OARTool: WARNING: data after the tar end-of-archive block is ignored\n");
+        }
+        *pos = total;
+        return TAR_ENTRY_END;
+    }
+
+    if (!tar_check_sum(block)) {
+        PRINT_MESG("OARTool: ERROR: invalid tar header checksum at offset %zu\n", *pos);
+        return JBXL_ERROR;
+    }
+    memcpy(header, block, sizeof(Tar_Header));
+
+    unsigned long long size = 0;
+    if (!tar_parse_octal(header->size, sizeof(header->size), &size)) {
+        PRINT_MESG("OARTool: ERROR: invalid or unsupported size field in tar header at offset %zu\n", *pos);
+        return JBXL_ERROR;
+    }
+
+    remain -= TAR_BLOCK_SIZE;
+    if (size>(unsigned long long)remain) {
+        PRINT_MESG("OARTool: ERROR: tar entry data exceeds the end of data (%llu > %zu)\n", size, remain);
+        return JBXL_INCOMPLETE;
+    }
+    size_t dlen = (size_t)size;
+    size_t padding = (TAR_BLOCK_SIZE - dlen%TAR_BLOCK_SIZE) % TAR_BLOCK_SIZE;
+    if (padding>remain-dlen) {
+        PRINT_MESG("OARTool: ERROR: tar entry padding exceeds the end of data\n");
+        return JBXL_INCOMPLETE;
+    }
+
+    *data = *pos + TAR_BLOCK_SIZE;
+    *len  = dlen;
+    *pos  = *data + dlen + padding;
+    return TAR_ENTRY_READ;
+}
+
+
+static int  tar_entry_type(const Tar_Header* header)
+{
+    switch (header->typeflag[0]) {
+        case '\0':
+        case '0':
+        case '7': {     // 7 は contiguous file（通常ファイルとして扱う）
+            // 古い形式では名前が '/' で終わるものはディレクトリ
+            size_t nlen = strnlen(header->name, sizeof(header->name));
+            if (nlen>0 && header->name[nlen-1]=='/') return TAR_TYPE_DIR;
+            return TAR_TYPE_FILE;
+        }
+        case '5': return TAR_TYPE_DIR;
+        case 'L': return TAR_TYPE_LONGNAME;
+        case 'K': return TAR_TYPE_LONGLINK;
+        case 'x':
+        case 'g': return TAR_TYPE_PAX;
+    }
+    return TAR_TYPE_OTHER;
+}
+
+
+#ifdef WIN32
+//
+// Windows の予約デバイス名（CON, PRN, AUX, NUL, COM0-9, LPT0-9）か？ 拡張子と末尾の空白は無視して判定する．
+//
+static bool  tar_is_reserved_name(const char* name, size_t len)
+{
+    size_t n = 0;
+    while (n<len && name[n]!='.') n++;
+    while (n>0 && name[n-1]==' ') n--;
+
+    char base[5];
+    if (n<3 || n>4) return false;
+    for (size_t i=0; i<n; i++) base[i] = (char)toupper((unsigned char)name[i]);
+    base[n] = '\0';
+
+    if (n==3) {
+        if (!strcmp(base, "CON") || !strcmp(base, "PRN") || !strcmp(base, "AUX") || !strcmp(base, "NUL")) return true;
+        return false;
+    }
+    if ((!strncmp(base, "COM", 3) || !strncmp(base, "LPT", 3)) && base[3]>='0' && base[3]<='9') return true;
+    return false;
+}
+#endif
+
+
+//
+// canonical_filename_Buffer() 後のエントリ名を，展開先からの相対パスに整える．
+// '/' で区切った要素のうち，空の要素と "." は除く（先頭の '/' も除かれる）．
+// Windows では '\' も区切りとし，予約デバイス名の要素には先頭に '_' を付ける．
+// 戻り値: 1  正常．
+//         0  ".." など，ドットだけからなる 2文字以上の要素を含む（危険な名前）．
+//         JBXL_MALLOC_ERROR  メモリの確保に失敗した．
+//
+static int  tar_normalize_name(Buffer* fname)
+{
+    if (fname==NULL || fname->buf==NULL || fname->vldsz<0) return JBXL_MALLOC_ERROR;
+
+#ifdef WIN32
+    for (int i=0; i<fname->vldsz; i++) {
+        if (fname->buf[i]=='\\') fname->buf[i] = '/';
+    }
+#endif
+    Buffer out = make_Buffer(fname->vldsz + 16);
+    if (out.buf==NULL) return JBXL_MALLOC_ERROR;
+
+    int result = 1;
+    const char* pp = (const char*)fname->buf;
+    while (*pp!='\0') {
+        const char* qq = pp;
+        while (*qq!='\0' && *qq!='/') qq++;
+        size_t nn = (size_t)(qq - pp);
+        if (nn>0 && !(nn==1 && pp[0]=='.')) {
+            size_t dots = 0;
+            while (dots<nn && pp[dots]=='.') dots++;
+            if (dots==nn) {         // "..", "..." など
+                result = 0;
+                break;
+            }
+            if (out.vldsz>0 && cat_s2Buffer("/", &out)<0) result = JBXL_MALLOC_ERROR;
+#ifdef WIN32
+            if (result==1 && tar_is_reserved_name(pp, nn) && cat_s2Buffer("_", &out)<0) result = JBXL_MALLOC_ERROR;
+#endif
+            if (result==1 && cat_b2Buffer((void*)pp, &out, (int)nn)<0) result = JBXL_MALLOC_ERROR;
+            if (result!=1) break;
+        }
+        if (*qq=='\0') break;
+        pp = qq + 1;
+    }
+
+    if (result!=1) {
+        free_Buffer(&out);
+        return result;
+    }
+    free_Buffer(fname);
+    *fname = out;
+    return 1;
+}
+
+
+//
+// 展開先 base（'/' で終わる）の下の相対パス rel を，先頭の要素から調べる．
+// 戻り値: 0  問題無し（存在しない要素以降は調べない）
+//         1  既存のシンボリックリンク，ジャンクションなどのリパースポイントを経由する
+//         2  既存のファイルとディレクトリの種別が合わない
+//         3  ファイルの情報を得られない（存在しない場合を除く）
+//         JBXL_MALLOC_ERROR  メモリの確保に失敗した
+//
+static int  tar_check_existing_path(const char* base, const char* rel, bool directory)
+{
+    Buffer path = make_Buffer_bystr(base);
+    if (path.buf==NULL) return JBXL_MALLOC_ERROR;
+
+    int result = 0;
+    const char* pp = rel;
+    while (*pp!='\0' && result==0) {
+        const char* qq = pp;
+        while (*qq!='\0' && *qq!='/') qq++;
+        if (cat_b2Buffer((void*)pp, &path, (int)(qq - pp))<0) {
+            result = JBXL_MALLOC_ERROR;
+            break;
+        }
+        bool last = (*qq=='\0');
+        bool isdir = false;
+#ifdef WIN32
+        DWORD attr = GetFileAttributesA((char*)path.buf);
+        if (attr==INVALID_FILE_ATTRIBUTES) {
+            DWORD err = GetLastError();
+            if (err!=ERROR_FILE_NOT_FOUND && err!=ERROR_PATH_NOT_FOUND) result = 3;
+            break;
+        }
+        if (attr & FILE_ATTRIBUTE_REPARSE_POINT) {
+            result = 1;
+            break;
+        }
+        isdir = (attr & FILE_ATTRIBUTE_DIRECTORY) ? true : false;
+#else
+        struct stat stbuf;
+        if (lstat((char*)path.buf, &stbuf)!=0) {
+            if (errno!=ENOENT) result = 3;
+            break;
+        }
+        if (S_ISLNK(stbuf.st_mode)) {
+            result = 1;
+            break;
+        }
+        isdir = S_ISDIR(stbuf.st_mode) ? true : false;
+#endif
+        if (!last && !isdir) result = 2;
+        else if (last && isdir!=directory) result = 2;
+        if (last) break;
+        if (cat_s2Buffer("/", &path)<0) {
+            result = JBXL_MALLOC_ERROR;
+            break;
+        }
+        pp = qq + 1;
+    }
+
+    free_Buffer(&path);
+    return result;
+}
+
+
+#ifdef WIN32
+//
+// Windows のパス解釈（GetFullPathName）の後でも，path が base の内部を指しているか？
+//
+static bool  tar_is_inside_path(const char* base, const char* path)
+{
+    DWORD blen = GetFullPathNameA(base, 0, NULL, NULL);
+    DWORD plen = GetFullPathNameA(path, 0, NULL, NULL);
+    if (blen==0 || plen==0) return false;
+
+    char* fbase = (char*)malloc((size_t)blen + 2);
+    char* fpath = (char*)malloc((size_t)plen + 1);
+    bool inside = false;
+    if (fbase!=NULL && fpath!=NULL) {
+        DWORD bl = GetFullPathNameA(base, blen, fbase, NULL);
+        DWORD pl = GetFullPathNameA(path, plen, fpath, NULL);
+        if (bl>0 && bl<blen && pl>0 && pl<plen) {
+            if (fbase[bl-1]!='\\') {
+                fbase[bl++] = '\\';
+                fbase[bl] = '\0';
+            }
+            if (pl>bl && !strncmp(fpath, fbase, bl)) inside = true;
+        }
+    }
+    if (fbase!=NULL) ::free(fbase);
+    if (fpath!=NULL) ::free(fpath);
+    return inside;
+}
+#endif
+
+
+//
+// ファイルを作成して書き込む．POSIX では既存のシンボリックリンクを辿らない．
+//
+static bool  tar_write_file(const char* path, const unsigned char* buf, size_t len)
+{
+#ifdef WIN32
+    FILE* fp = fopen(path, "wb");
+    if (fp==NULL) return false;
+#else
+    int fd = open(path, O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW, 0666);
+    if (fd<0) return false;
+    FILE* fp = fdopen(fd, "wb");
+    if (fp==NULL) {
+        close(fd);
+        return false;
+    }
+#endif
+    bool ok = true;
+    if (len>0 && fwrite(buf, 1, len, fp)!=len) ok = false;
+    if (fclose(fp)!=0) ok = false;
+    return ok;
+}
+
+
+//
+// 展開したファイル（展開先からの相対パス）が，GetDataInfo() が読む OAR データなら数える．
+//
+static void  tar_count_oar_entry(const char* rel, OARTarInfo* info)
+{
+    size_t len = strlen(rel);
+    const char* slash = strchr(rel, '/');
+
+    if (slash==NULL) {
+        if (len==11 && tar_name_equal(rel, "archive.xml", 11)) info->archive = true;
+        return;
+    }
+    if (len<=4) return;
+    const char* ext = rel + len - 4;
+    bool one_level = (strchr(slash+1, '/')==NULL);
+
+    if (one_level && slash-rel==8 && tar_name_equal(rel, "settings", 8) && !strncasecmp(ext, ".xml", 4)) {
+        if (info->settings<INT_MAX) info->settings++;
+    }
+    else if (one_level && slash-rel==8 && tar_name_equal(rel, "terrains", 8) && !strncasecmp(ext, ".r32", 4)) {
+        if (info->terrains<INT_MAX) info->terrains++;
+    }
+    else if (slash-rel==7 && tar_name_equal(rel, "objects", 7) && !strncasecmp(ext, ".xml", 4)) {
+        if (info->objects<INT_MAX) info->objects++;
+    }
+}
+
+
+/**
+int  OARTool::CountTarFiles(Buffer dec)
+
+tar データ全体の構造を検証し，エントリ（GNU Long Link と pax 拡張ヘッダを除く）の数を返す．
+ExtractTar() の進捗表示の総数として使用できる．
+
+@param  dec  解凍した tar データ．
+@return 0以上: エントリの数．負数: 壊れたデータ，または不正な引数．
+*/
+int  OARTool::CountTarFiles(Buffer dec)
+{
+    if (dec.buf==NULL || dec.vldsz<=0) return JBXL_ARGS_ERROR;
+    if (dec.state<0) {
+        PRINT_MESG("OARTool::CountTarFiles: ERROR: tar data is incomplete (gzip decode error)\n");
+        return JBXL_INCOMPLETE;
+    }
+
+    size_t total = (size_t)dec.vldsz;
+    size_t pos = 0;
+    int  num = 0;
+    bool pending_name = false;
+
+    while (true) {
+        Tar_Header header;
+        size_t data = 0, len = 0;
+        int ret = tar_next_entry(dec.buf, total, &pos, &header, &data, &len);
+        if (ret<0) return ret;
+        if (ret==TAR_ENTRY_END) break;
+
+        int type = tar_entry_type(&header);
+        if (type==TAR_TYPE_LONGNAME || type==TAR_TYPE_LONGLINK) {
+            if (strnlen((const char*)&dec.buf[data], len)==0) {
+                PRINT_MESG("OARTool::CountTarFiles: ERROR: empty GNU Long Link header\n");
+                return JBXL_ERROR;
+            }
+            if (type==TAR_TYPE_LONGNAME) pending_name = true;
+            continue;
+        }
+        if (type==TAR_TYPE_PAX) continue;
+
+        pending_name = false;
+        if (num==INT_MAX) return JBXL_ERROR;
+        num++;
+    }
+
+    if (pending_name) {
+        PRINT_MESG("OARTool::CountTarFiles: ERROR: GNU Long Link header is not followed by an entry\n");
+        return JBXL_INCOMPLETE;
+    }
+    return num;
+}
+
+
+/**
+int  OARTool::ExtractTar(Buffer dec, Buffer prefix, mode_t mode)
+
+tar データを prefix の下に展開する．先に CountTarFiles() で全体を検証し，壊れたデータでは何も書き込まない．
+ファイル名は従来どおり canonical_filename_Buffer(&fname, FALSE) で正規化する．
+
+展開先の外を指す名前，既存のリンクを経由する名前，未対応の種別（リンク，デバイスなど）のエントリは，
+警告を出して飛ばす（エラーにはしない）．ファイルやディレクトリの作成・書き込みに失敗したエントリがあれば，
+残りのエントリを展開した後に JBXL_FILE_WRITE_ERROR を返す．
+
+@param  dec     解凍した tar データ．
+@param  prefix  展開先のディレクトリ．
+@param  mode    作成するディレクトリのモード．
+@retval JBXL_NORMAL            正常終了．
+@retval JBXL_CANCEL            キャンセルされた．
+@retval JBXL_FILE_WRITE_ERROR  作成・書き込みに失敗したエントリがある．
+@retval JBXL_MALLOC_ERROR       メモリの確保に失敗した．展開を中止した（途中までのファイルは残る）．
+@retval その他の負数           不正な引数，壊れたデータなど．何も書き込んでいない．
+
+成功した場合は，展開先と今回の tar から書き込んだ OAR データの数を記録する（GetDataInfo() で使用する）．
+*/
 int   OARTool::ExtractTar(Buffer dec, Buffer prefix, mode_t mode)
 {
-    Tar_Header  tar_header;
-    long unsigned int size = 0;
-    long unsigned int datalen = (long unsigned int)(dec.vldsz - 1024);
+    // 以前の展開の情報は使わない（失敗した場合は空のまま）
+    free_Buffer(&tarPrefix);
+    memset(&tarInfo, 0, sizeof(OARTarInfo));
 
-    Buffer pre_path = dup_Buffer(prefix);
-    for (int i=0; i<pre_path.vldsz; i++) if (pre_path.buf[i]=='\\') pre_path.buf[i] = '/';
-    if (pre_path.buf[pre_path.vldsz-1]!='/')  cat_s2Buffer("/", &pre_path);
+    if (prefix.buf==NULL || prefix.vldsz<=0 || prefix.buf[0]=='\0') {
+        PRINT_MESG("OARTool::ExtractTar: ERROR: extract directory is not specified\n");
+        return JBXL_ARGS_ERROR;
+    }
+    int filenum = CountTarFiles(dec);
+    if (filenum<0) return filenum;
+
+    Buffer pre_path = tar_dir_key((char*)prefix.buf);
+    if (pre_path.buf==NULL) {
+        PRINT_MESG("OARTool::ExtractTar: ERROR: memory allocation error\n");
+        return JBXL_MALLOC_ERROR;
+    }
+
+    int ret = mkdirp((char*)pre_path.buf, mode);
+    if (ret<0) {
+        PRINT_MESG("OARTool::ExtractTar: ERROR: failed to create directory %s (%d)\n", (char*)pre_path.buf, ret);
+        free_Buffer(&pre_path);
+        return JBXL_DIR_MAKE_ERROR;
+    }
     //
     CVCounter* counter = GetUsableGlobalCounter();
- 
-    bool long_link = false;
-    Buffer long_link_name = init_Buffer();
 
-    while (size < datalen) {
-        memcpy(&tar_header, (char*)&dec.buf[size], sizeof(Tar_Header));
+    OARTarInfo info;
+    memset(&info, 0, sizeof(OARTarInfo));
+    Buffer long_name = init_Buffer();
+    size_t total  = (size_t)dec.vldsz;
+    size_t pos    = 0;
+    int  skipped  = 0;
+    int  failed   = 0;
+    bool canceled = false;
+    bool nomem    = false;
+
+    while (true) {
+        Tar_Header header;
+        size_t data = 0, len = 0;
+        if (tar_next_entry(dec.buf, total, &pos, &header, &data, &len)!=TAR_ENTRY_READ) break;   // 検証済み
+
+        int type = tar_entry_type(&header);
+        if (type==TAR_TYPE_LONGNAME) {
+            // GNU Long Link: 名前は '\0' で終端していない場合がある（空の名前は CountTarFiles() で拒否済み）
+            free_Buffer(&long_name);
+            long_name = set_Buffer(&dec.buf[data], (int)strnlen((const char*)&dec.buf[data], len));
+            if (long_name.buf==NULL) {
+                nomem = true;
+                break;
+            }
+            continue;
+        }
+        if (type==TAR_TYPE_LONGLINK) continue;          // リンク先の名前は使用しない
+        if (type==TAR_TYPE_PAX) {
+            PRINT_MESG("OARTool::ExtractTar: WARNING: type flag \"%c\" (POSIX pax extended header) is not supported. ignored\n", header.typeflag[0]);
+            continue;
+        }
+
+        // エントリ名
         Buffer fname = init_Buffer();
-
-        if (!long_link && (*tar_header.typeflag=='L' || *tar_header.typeflag=='K')) { 
-            // GNU Long Link
-            long_link = true;
+        bool ok = true;
+        if (long_name.buf!=NULL) {
+            fname = long_name;
+            long_name = init_Buffer();
         }
-        else if (long_link) {
-            fname = dup_Buffer(long_link_name);
-            free_Buffer(&long_link_name);
-            long_link_name = init_Buffer();
-            long_link = false;
+        else if (!memcmp(header.magic, "ustar\0", 6) && header.prefix[0]!='\0') {
+            // POSIX ustar の prefix
+            fname = set_Buffer(header.prefix, (int)strnlen(header.prefix, sizeof(header.prefix)));
+            if (fname.buf==NULL || cat_s2Buffer("/", &fname)<0) ok = false;
+            else if (cat_b2Buffer(header.name, &fname, (int)strnlen(header.name, sizeof(header.name)))<0) ok = false;
         }
         else {
-            fname = make_Buffer_bystr(tar_header.name);
+            // name は 100Byte 全てを使用した場合 '\0' で終端しない
+            fname = set_Buffer(header.name, (int)strnlen(header.name, sizeof(header.name)));
+            if (fname.buf==NULL) ok = false;
         }
-
-        if (*tar_header.typeflag=='x') {
-           PRINT_MESG("OARTool::ExtractTar: ERROR: type flag \"x\" (POSIX pax extend header) is not supported\n");
-        }    
-        //
-        canonical_filename_Buffer(&fname, FALSE);
-        size += sizeof(Tar_Header);
-        //
-        Buffer path = dup_Buffer(pre_path);
-        if (!long_link) {
-            cat_Buffer(&fname, &path);
+        int safe = 0;
+        if (ok) {
+            canonical_filename_Buffer(&fname, FALSE);
+            safe = tar_normalize_name(&fname);
+            if (safe<0) ok = false;
+        }
+        if (!ok) {
             free_Buffer(&fname);
+            nomem = true;
+            break;
         }
-        //
-        long unsigned int len = (long unsigned int)strtol(tar_header.size, NULL, 8);
-        if (long_link) {
-            long_link_name = make_Buffer_bystr(&dec.buf[size]);
+
+        if (type==TAR_TYPE_OTHER) {
+            PRINT_MESG("OARTool::ExtractTar: WARNING: unsupported entry type \"%c\" is skipped. [%s]\n", header.typeflag[0], (char*)fname.buf);
+            skipped++;
+        }
+        else if (safe==0) {
+            PRINT_MESG("OARTool::ExtractTar: WARNING: unsafe file name is skipped. [%s]\n", (char*)fname.buf);
+            skipped++;
+        }
+        else if (fname.vldsz<=0) {
+            if (type!=TAR_TYPE_DIR) {           // "./" などのディレクトリは展開先自身
+                PRINT_MESG("OARTool::ExtractTar: WARNING: empty file name is skipped.\n");
+                skipped++;
+            }
         }
         else {
-            DEBUG_MODE PRINT_MESG("OARTool::ExtractTar: Extracting %s\n", (char*)path.buf);
-            int ret = mkdirp((char*)path.buf, mode);
-            if (ret<0) PRINT_MESG("COARConvWinApp::ExtractTar: WARNING: Failed to create directory (%d).\n", ret);
-            write_file((char*)path.buf, &dec.buf[size], len);
+            Buffer path = dup_Buffer(pre_path);
+            if (path.buf==NULL || cat_Buffer(&fname, &path)<0) {
+                free_Buffer(&path);
+                free_Buffer(&fname);
+                nomem = true;
+                break;
+            }
+            int chk = tar_check_existing_path((char*)pre_path.buf, (char*)fname.buf, type==TAR_TYPE_DIR);
+#ifdef WIN32
+            if (chk==0 && !tar_is_inside_path((char*)pre_path.buf, (char*)path.buf)) chk = 1;
+#endif
+            if (chk<0) {
+                free_Buffer(&path);
+                free_Buffer(&fname);
+                nomem = true;
+                break;
+            }
+            else if (chk==1) {
+                PRINT_MESG("OARTool::ExtractTar: WARNING: file name via link or outside of the directory is skipped. [%s]\n", (char*)path.buf);
+                skipped++;
+            }
+            else if (chk==2) {
+                PRINT_MESG("OARTool::ExtractTar: ERROR: existing file or directory conflicts with the entry. [%s]\n", (char*)path.buf);
+                failed++;
+            }
+            else if (chk==3) {
+                PRINT_MESG("OARTool::ExtractTar: ERROR: failed to get the file information. [%s]\n", (char*)path.buf);
+                failed++;
+            }
+            else if (type==TAR_TYPE_DIR) {
+                DEBUG_MODE PRINT_MESG("OARTool::ExtractTar: Creating %s\n", (char*)path.buf);
+                if (cat_s2Buffer("/", &path)<0) {
+                    free_Buffer(&path);
+                    free_Buffer(&fname);
+                    nomem = true;
+                    break;
+                }
+                ret = mkdirp((char*)path.buf, mode);
+                if (ret<0) {
+                    PRINT_MESG("OARTool::ExtractTar: ERROR: failed to create directory %s (%d)\n", (char*)path.buf, ret);
+                    failed++;
+                }
+            }
+            else {
+                DEBUG_MODE PRINT_MESG("OARTool::ExtractTar: Extracting %s\n", (char*)path.buf);
+                // 親ディレクトリを作る（mkdirp() にはディレクトリ部分だけを渡す）
+                int idx = path.vldsz - 1;
+                while (idx>0 && path.buf[idx]!='/') idx--;
+                Buffer dir = set_Buffer(path.buf, idx + 1);
+                if (dir.buf==NULL) {
+                    free_Buffer(&path);
+                    free_Buffer(&fname);
+                    nomem = true;
+                    break;
+                }
+                ret = mkdirp((char*)dir.buf, mode);
+                if (ret<0) {
+                    PRINT_MESG("OARTool::ExtractTar: ERROR: failed to create directory %s (%d)\n", (char*)dir.buf, ret);
+                    failed++;
+                }
+                else if (!tar_write_file((char*)path.buf, &dec.buf[data], len)) {
+                    PRINT_MESG("OARTool::ExtractTar: ERROR: failed to write file %s\n", (char*)path.buf);
+                    failed++;
+                }
+                else {
+                    tar_count_oar_entry((char*)fname.buf, &info);
+                }
+                free_Buffer(&dir);
+            }
+            free_Buffer(&path);
         }
-        free_Buffer(&path);
-        //
-        if (len%512>0) len = (len/512 + 1)*512;
-        size += len;
+        free_Buffer(&fname);
 
-        if (!long_link && counter!=NULL) {
-            if (counter->cancel) break;
+        if (counter!=NULL) {
+            if (counter->cancel) {
+                canceled = true;
+                break;
+            }
             counter->StepIt();
         }
     }
-    free_Buffer(&pre_path);
-    free_Buffer(&long_link_name);
+    free_Buffer(&long_name);
 
-    if (counter != NULL) {
-        if (counter->cancel) return JBXL_CANCEL;
-        else counter->PutFill();
+    if (nomem) {
+        PRINT_MESG("OARTool::ExtractTar: ERROR: memory allocation error. extracting is aborted\n");
+        free_Buffer(&pre_path);
+        return JBXL_MALLOC_ERROR;
     }
+    if (skipped>0) PRINT_MESG("OARTool::ExtractTar: WARNING: %d entries are skipped\n", skipped);
+    if (canceled) {
+        free_Buffer(&pre_path);
+        return JBXL_CANCEL;
+    }
+    if (counter!=NULL) counter->PutFill();
+    if (failed>0) {
+        PRINT_MESG("OARTool::ExtractTar: ERROR: failed to extract %d entries\n", failed);
+        free_Buffer(&pre_path);
+        return JBXL_FILE_WRITE_ERROR;
+    }
+
+    // 成功した場合だけ，今回の展開の情報を記録する（GetDataInfo() で使用する）
+    tarPrefix = pre_path;
+    tarInfo   = info;
     return JBXL_NORMAL;
 }
 
@@ -817,22 +1578,45 @@ int  OARTool::GenerateTerrainDataFile(void)
     if (terrain==NULL || terrainNum<=0) return 0;
     PRINT_MESG("GenerateTerrainSolid: converting terrain datafile file (%d)\n", dataFormat);
 
+    // 出力先の Terrains フォルダ（MakeOutputFolder() で作成）が無ければ，地形を出力できない．
+    if (!output_dir_exist((char*)pathTRR.buf)) {
+        PRINT_MESG("OARTool::GenerateTerrainDataFile: ERROR: terrain output folder is not found. [%s]\n", pathTRR.buf!=NULL ? (char*)pathTRR.buf : "");
+        return 0;
+    }
+
     Buffer tex_path = dup_Buffer(pathTRR);
-    cat_s2Buffer(OART_DEFAULT_TEX_DIR, &tex_path);
+    if (tex_path.buf==NULL || cat_s2Buffer(OART_DEFAULT_TEX_DIR, &tex_path)<0) {
+        PRINT_MESG("OARTool::GenerateTerrainDataFile: ERROR: memory allocation error!\n");
+        free_Buffer(&tex_path);
+        return 0;
+    }
+
+    // 戻り値は，テクスチャと全てのサブリージョンのメッシュを生成できた地形の数．
+    // テクスチャの生成に失敗した場合は，従来どおり以降の地形を処理しない．
+    // STL はテクスチャを使わないので生成しない．
+    bool stl = (dataFormat==JBXL_3D_FORMAT_STL_A || dataFormat==JBXL_3D_FORMAT_STL_B);
     int num = 0;
+    int cnt = 0;
     while (num<terrainNum) {
-        int ret = terrain[num].GenerateTexture(assetsFiles, (char*)tex_path.buf);
+        int ret = JBXL_NORMAL;
+        if (!stl) ret = terrain[num].GenerateTexture(assetsFiles, (char*)tex_path.buf);
         if (ret>0) {
-            terrain[num].GenerateTerrain((char*)pathTRR.buf, terrainShift);
+            int rnum = terrain[num].x_region_num*terrain[num].y_region_num;
+            int gnum = terrain[num].GenerateTerrain((char*)pathTRR.buf, terrainShift);
+            if (gnum==rnum) cnt++;
+            else PRINT_MESG("OARTool::GenerateTerrainDataFile: ERROR: terrain %d: only %d of %d sub region meshes were generated.\n", num, gnum, rnum);
             num++;
 #ifdef WIN32
             DisPatcher(); 
 #endif
         }
-        else break;
+        else {
+            PRINT_MESG("OARTool::GenerateTerrainDataFile: ERROR: terrain %d: failed to generate textures (%d). remaining terrains are skipped.\n", num, ret);
+            break;
+        }
     }
     free_Buffer(&tex_path);
-    return num;
+    return cnt;
 }
 
 
@@ -1027,6 +1811,8 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
     }
     else {
         PRINT_MESG("OARTool::GenerateSolid: WARNING: unknown data format (%d)\n", format);
+        for (int s=0; s<shno; s++) shapes[s].free();
+        ::free(shapes);
         return NULL;
     }
 
@@ -1041,7 +1827,7 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
             else if (shapes[s].PCode==PRIM_PCODE_GRASS){                                        // Grass
                 collider = false;
             }
-            else if (strstr((const char*)shapes[s].ObjFlags.buf, OART_FLAGS_PHANTOM)!=NULL) {   // Phantom Object
+            else if (shapes[s].ObjFlags.buf!=NULL && strstr((const char*)shapes[s].ObjFlags.buf, OART_FLAGS_PHANTOM)!=NULL) {   // Phantom Object
                 collider = false;
             }
         }
@@ -1252,7 +2038,11 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
                 if (joints_template!=NULL) del_all_xml(&joints_template);
                 count++;
             }
-            if (skin_joint!=NULL) skin_joint->free();
+            if (skin_joint!=NULL) {
+                skin_joint->free();
+                delete skin_joint;      // new SkinJointData() in SkinJointDataFromLLMesh()
+                skin_joint = NULL;
+            }
         }
         free_Buffer(&tex_path);
     }
@@ -1469,10 +2259,27 @@ PrimBaseShape  OARTool::getAbstractObject(const char* fname)
     if (lp!=NULL) {
         int count = count_tList(lp);
         if (count!=0) rparam.GetBaseParamFromXML(lp->altp, NULL);
+        del_tList(&lp);
     }
     del_xml(&xml);
 
     return rparam;
+}
+
+
+//
+// 外部コマンドの引数（"%s" として引用符で囲まれる）として安全な文字列か？
+// 引用符を閉じる文字や，引用符の中でもシェルが解釈する文字を含む場合は false
+//
+static bool  is_safe_command_arg(const char* str)
+{
+    if (str==NULL) return false;
+#ifdef WIN32
+    const char* unsafe = "\"\r\n";
+#else
+    const char* unsafe = "\"`$\\\r\n";
+#endif
+    return strpbrk(str, unsafe)==NULL;
 }
 
 
@@ -1511,10 +2318,8 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
         if (ext_name[0]!='.') cat_s2Buffer(".", &outpath);
         cat_s2Buffer(ext_name, &outpath);
     }
-    #ifndef WIN32
-        rewrite_sBuffer_str(&outpath, " ", "\\ ");
-        rewrite_sBuffer_str(&outpath, ";", "\\;");
-    #endif
+    // outpath はファイル操作にも使用するので，エスケープしない．
+    // 外部コマンドでは "%s" として引用符で囲まれるので，空白や ; はそのままで良い（is_safe_command_arg() 参照）．
 
     // 下記 if文をコメントアウトすると上書き可（ただし凄く遅い）
     if (file_exist((char*)outpath.buf)) {
@@ -1554,6 +2359,7 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                     //
                     int err = repairJPEG2KFile(path, (char*)repair_file.buf);
                     if (err==JBXL_NORMAL) {
+                        jpg.free();
                         jpg = readJPEG2KFile((char*)repair_file.buf);
                         unlink((char*)repair_file.buf);
                         ret = OART_TEXCNVT_NORMAL;
@@ -1617,8 +2423,12 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                 }
                 //
                 // Retry convert using external command
-                if (!converted) {
-                    PRINT_MESG("OARTool::ConvertTexture: RETRY: convert %s to %s\n", path, (char*)outpath.buf); 
+                if (!converted && (!is_safe_command_arg(path) || !is_safe_command_arg((char*)outpath.buf))) {
+                    PRINT_MESG("OARTool::ConvertTexture: ERROR: file name includes unsafe character. external command is not executed. [%s]\n", path);
+                    ret = OART_TEXCNVT_CNVT_ERR;
+                }
+                else if (!converted) {
+                    PRINT_MESG("OARTool::ConvertTexture: RETRY: convert %s to %s\n", path, (char*)outpath.buf);
                     //
                     char command[LMESG];
                     memset(command, 0, LMESG);
@@ -1637,11 +2447,18 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                         memset(&sinfo, 0, sizeof(STARTUPINFO));
                         sinfo.cb = sizeof(STARTUPINFO); 
                         sinfo.wShowWindow = SW_HIDE;
-                        CreateProcessA(NULL, (LPSTR)command, NULL, NULL, FALSE, CREATE_NO_WINDOW ,NULL, NULL, &sinfo, &pinfo);
-                        CloseHandle(pinfo.hThread);
-                        DWORD ret = WaitForSingleObject(pinfo.hProcess, INFINITE);
-                        CloseHandle(pinfo.hProcess);
-                        if (ret!=WAIT_OBJECT_0) err = 1;
+                        memset(&pinfo, 0, sizeof(PROCESS_INFORMATION));
+                        BOOL created = CreateProcessA(NULL, (LPSTR)command, NULL, NULL, FALSE, CREATE_NO_WINDOW ,NULL, NULL, &sinfo, &pinfo);
+                        if (created) {
+                            CloseHandle(pinfo.hThread);
+                            DWORD ret = WaitForSingleObject(pinfo.hProcess, INFINITE);
+                            CloseHandle(pinfo.hProcess);
+                            if (ret!=WAIT_OBJECT_0) err = 1;
+                        }
+                        else {
+                            DEBUG_MODE PRINT_MESG("OARTool::ConvertTexture: ERROR: CreateProcess error (%lu).\n", GetLastError());
+                            err = 1;
+                        }
                     #else
                         DEBUG_MODE PRINT_MESG("OARTool::ConvertTexture: convert command: %s\n", command);
                         int rslt = system(command);

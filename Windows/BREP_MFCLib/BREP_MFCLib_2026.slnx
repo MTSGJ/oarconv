@@ -1,0 +1,9 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <BuildType Name="Template" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="BREP_MFCLib_2026.vcxproj" Id="01a0ca43-7117-4f24-aa86-6aff9c920581" />
+</Solution>

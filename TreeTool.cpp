@@ -356,7 +356,7 @@ MeshObjectData*  TreeTool::GenerateGrass(PrimBaseShape pbs, TerrainTool* terrain
         float height = -(float)shape.affineTrans.getShiftZ();
         bool  valid_pos = true;
         //
-        if (terrain!=NULL) {
+        if (terrain!=NULL && !terrain->r32.isNull()) {     // 標高データが無い場合は Z座標の補正をしない
             float aa = xx + (float)shape.affineTrans.getShiftX();   // + terrain->xsize/2.0f;
             float bb = yy + (float)shape.affineTrans.getShiftY();   // + terrain->ysize/2.0f;
             if (aa<0.0 || bb<0.0 || aa>(float)terrain->xsize-1.0f || bb>(float)terrain->ysize-1.0f) {   // ex. 0.0 - 255.0

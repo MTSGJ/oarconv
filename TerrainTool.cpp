@@ -8,8 +8,22 @@
 
 #include "TerrainTool.h"
 
+#include <climits>
+
 
 using namespace jbxl;
+
+
+//
+// MSGraph の確保（xs*ys*zs*sizeof(T)）と画素の添字の計算が int でオーバーフローしない画像サイズか？
+//
+static bool  is_valid_image_size(long long xs, long long ys, long long zs)
+{
+    if (xs<=0 || ys<=0 || zs<=0) return false;
+    if (xs>INT_MAX/ys) return false;
+    if (xs*ys>INT_MAX/zs) return false;
+    return true;
+}
 
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
@@ -111,10 +125,15 @@ void  TerrainTool::ReadHeightData(const char* path)
 {
     if (path==NULL) return;
 
-    int sz = (int)file_size(path);
-    if (sz!=xsize*ysize*sizeof(float)) {
-        if (sz==0)  PRINT_MESG("ReadHeightData: ERROR: file read error! [%s]\n", path);
-        else        PRINT_MESG("ReadHeightData: ERROR: file size missmatch %d != %dx%dx4 [%s]\n", sz, xsize, ysize, path);
+    // ファイル長は file_size() の型（unsigned long）のまま判定する．-1, -2 はエラー
+    unsigned long sz = file_size(path);
+    if (sz==0 || sz==(unsigned long)-1 || sz==(unsigned long)-2) {
+        PRINT_MESG("ReadHeightData: ERROR: file read error! [%s]\n", path);
+        return;
+    }
+    if (!is_valid_image_size(xsize, ysize, (long long)sizeof(float)) ||
+        (unsigned long long)sz!=(unsigned long long)xsize*(unsigned long long)ysize*sizeof(float)) {
+        PRINT_MESG("ReadHeightData: ERROR: file size missmatch %lu != %dx%dx4 [%s]\n", sz, xsize, ysize, path);
         return;
     }
 
@@ -123,9 +142,17 @@ void  TerrainTool::ReadHeightData(const char* path)
     if (fp!=NULL) {
         if (!r32.isNull()) r32.free();
         r32.getm(xsize, ysize);
-        if (r32.isNull()) return;
-        fread(r32.gp, r32.xs*r32.ys*sizeof(float), 1, fp);
+        if (r32.isNull()) {
+            fclose(fp);
+            return;
+        }
+        size_t rs = fread(r32.gp, (size_t)r32.xs*(size_t)r32.ys*sizeof(float), 1, fp);
+        bool extra = (rs==1 && fgetc(fp)!=EOF);     // 確認後にファイルが変わった場合
         fclose(fp);
+        if (rs!=1 || extra) {
+            PRINT_MESG("ReadHeightData: ERROR: file read error! [%s]\n", path);
+            r32.free();
+        }
     }
 
     return;
@@ -186,65 +213,156 @@ int  TerrainTool::GetDioramaMode(void)
 }
 
 
+//
+// Diorama テクスチャの拡大率を決める．
+// 従来の倍率 scale で，生成するテクスチャ全体 (x_lsize x y_lsize) を覆う整数サイズの画像になる場合は，従来の倍率を使う．
+// そうでない場合は，全体を覆う最小の整数倍率を使う（scalingMSGraph2D() の出力サイズは小数部を切り上げるため，
+// 整数サイズになる倍率を使う）．画像の左上の部分が使用される．
+//
+static double  diorama_scale(MSGraph<uByte> vp, double scale, long long x_lsize, long long y_lsize)
+{
+    double sx = vp.xs*scale;
+    double sy = vp.ys*scale;
+    bool keep = (scale>0.0 && sx==(double)(long long)sx && sy==(double)(long long)sy && sx>=(double)x_lsize && sy>=(double)y_lsize);
+    if (!keep) {
+        long long nx = (x_lsize + vp.xs - 1)/vp.xs;
+        long long ny = (y_lsize + vp.ys - 1)/vp.ys;
+        scale = (double)Max(nx, ny);
+        PRINT_MESG("TerrainTool::scalingDioramaTexture: WARNING: texture size (%d, %d) does not fit. use scale %d\n", vp.xs, vp.ys, (int)scale);
+    }
+    return scale;
+}
+
+
+//
+// Diorama テクスチャを拡大する．
+//
+static MSGraph<uByte>  scaling_diorama_texture(MSGraph<uByte> vp, double scale, long long x_lsize, long long y_lsize)
+{
+    MSGraph<uByte> msg;
+    if (vp.isNull() || vp.xs<=0 || vp.ys<=0 || vp.zs<=0) return msg;
+
+    scale = diorama_scale(vp, scale, x_lsize, y_lsize);
+    double sx = vp.xs*scale;
+    double sy = vp.ys*scale;
+    if (!is_valid_image_size((long long)sx, (long long)sy, vp.zs)) {
+        PRINT_MESG("TerrainTool::scalingDioramaTexture: ERROR: scaled texture size is too large (%.0f, %.0f, %d)\n", sx, sy, vp.zs);
+        return msg;
+    }
+
+    msg = scalingMSGraph2D(vp, scale);
+    return msg;
+}
+
+
+//
+// 拡大した Diorama テクスチャの画素 (ii, jj, kk) を，拡大画像を作らずに計算する（大きなリージョン用）．
+// scalingMSGraph2D() と同じ双線形補間．
+//
+static uByte  diorama_scaled_pixel(MSGraph<uByte>* vp, double scale, int ii, int jj, int kk)
+{
+    double y = jj/scale;
+    int j = (int)y;
+    if (j>vp->ys-1) j = vp->ys-1;
+    int n = j + 1;
+    if (n>vp->ys-1) n = vp->ys-1;
+    double bt = y - j;
+
+    double x = ii/scale;
+    int i = (int)x;
+    if (i>vp->xs-1) i = vp->xs-1;
+    int m = i + 1;
+    if (m>vp->xs-1) m = vp->xs-1;
+    double al = x - i;
+
+    uByte a = vp->point(i, j, kk);
+    uByte b = vp->point(m, j, kk);
+    uByte c = vp->point(i, n, kk);
+    uByte d = vp->point(m, n, kk);
+    return (uByte)(a*(1.0-al)*(1.0-bt) + b*al*(1.0-bt) + c*(1.0-al)*bt + d*al*bt);
+}
+
+
+//
+// Diorama モード 5 の 4枚のテクスチャを 2x2 に並べた画像を作る．失敗した場合は空の画像．
+//
+static MSGraph<uByte>  combine_diorama_texture(MSGraph<uByte>* vp)
+{
+    MSGraph<uByte> gd;
+
+    if (vp[0].xs!=vp[1].xs || vp[0].xs!=vp[2].xs || vp[0].xs!=vp[3].xs) return gd;
+    if (vp[0].ys!=vp[1].ys || vp[0].ys!=vp[2].ys || vp[0].ys!=vp[3].ys) return gd;
+    if (vp[0].zs!=vp[1].zs || vp[0].zs!=vp[2].zs || vp[0].zs!=vp[3].zs) return gd;
+    if (!is_valid_image_size(vp[0].xs*2LL, vp[0].ys*2LL, vp[0].zs)) return gd;
+
+    int xo = vp[0].xs;
+    int yo = vp[0].ys;
+    int xs = xo*2;
+    int ys = yo*2;
+    int zs = vp[0].zs;
+    int po = xo*yo;
+    int ps = xs*ys;
+
+    gd.getm(xs, ys, zs);
+    if (gd.isNull()) {
+        PRINT_MESG("TerrainTool::GenerateDioramaTexture: ERROR: no more memory! (%d, %d, %d)\n", xs, ys, zs);
+        return gd;
+    }
+    gd.color = vp[0].color;
+
+    for (int k=0; k<zs; k++) {
+        int posk = k*ps;
+        int posn = k*po;
+        //
+        for (int j=0; j<yo;  j++) {
+            int posj = j*xs + posk;
+            int posm = j*xo + posn;
+            //
+            for (int i=0; i<xo; i++) {
+                gd.gp[i+posj] = vp[0].gp[i+posm];
+            }
+            for (int i=xo; i<xs; i++) {
+                gd.gp[i+posj] = vp[1].gp[i-xo+posm];
+            }
+        }
+        //
+        for (int j=yo; j<ys; j++) {
+            int posj = j*xs + posk;
+            int posm = (j-yo)*xo + posn;
+            //
+            for (int i=0; i<xo; i++) {
+                gd.gp[i+posj] = vp[2].gp[i+posm];
+            }
+            for (int i=xo; i<xs; i++) {
+                gd.gp[i+posj] = vp[3].gp[i-xo+posm];
+            }
+        }
+    }
+    return gd;
+}
+
+
 MSGraph<uByte>  TerrainTool::GenerateDioramaTexture(MSGraph<uByte>* vp, int mode)
 {
     MSGraph<uByte> msg;
     if (mode<=0) return msg;
 
-    int  x_lsize = TRNT_TEXTURE_SIZE * x_region_num;
-    int  y_lsize = TRNT_TEXTURE_SIZE * y_region_num;
+    long long x_lsize = (long long)TRNT_TEXTURE_SIZE * x_region_num;
+    long long y_lsize = (long long)TRNT_TEXTURE_SIZE * y_region_num;
+    if (!is_valid_image_size(x_lsize, y_lsize, 3)) {
+        PRINT_MESG("TerrainTool::GenerateDioramaTexture: ERROR: invalid or too large texture size. region num = (%d, %d)\n", x_region_num, y_region_num);
+        return msg;
+    }
     //
     if (mode>4) {
-        if (vp[0].xs!=vp[1].xs || vp[0].xs!=vp[2].xs || vp[0].xs!=vp[3].xs) return msg;
-        if (vp[0].ys!=vp[1].ys || vp[0].ys!=vp[2].ys || vp[0].ys!=vp[3].ys) return msg;
-
-        MSGraph<uByte> gd;
-        int xo = vp[0].xs;
-        int yo = vp[0].ys;
-        int xs = xo*2;
-        int ys = yo*2;
-        int zs = vp[0].zs;
-        int po = xo*yo;
-        int ps = xs*ys;
-
-        gd.getm(xs, ys, zs);
-        gd.color = vp[0].color;
-
-        for (int k=0; k<zs; k++) {
-            int posk = k*ps;
-            int posn = k*po;
-            //
-            for (int j=0; j<yo;  j++) {
-                int posj = j*xs + posk;
-                int posm = j*xo + posn;
-                //
-                for (int i=0; i<xo; i++) {
-                    gd.gp[i+posj] = vp[0].gp[i+posm];
-                }
-                for (int i=xo; i<xs; i++) {
-                    gd.gp[i+posj] = vp[1].gp[i-xo+posm];
-                }
-            }
-            //
-            for (int j=yo; j<ys; j++) {
-                int posj = j*xs + posk;
-                int posm = (j-yo)*xo + posn;
-                //
-                for (int i=0; i<xo; i++) {
-                    gd.gp[i+posj] = vp[2].gp[i+posm];
-                }
-                for (int i=xo; i<xs; i++) {
-                    gd.gp[i+posj] = vp[3].gp[i-xo+posm];
-                }
-            }
-        }
-        
-        msg = scalingMSGraph2D(gd, 4.0);
+        MSGraph<uByte> gd = combine_diorama_texture(vp);
+        if (gd.isNull()) return msg;
+        msg = scaling_diorama_texture(gd, 4.0, x_lsize, y_lsize);     // 従来の倍率は 4.0
         gd.free();
     }
     else {
-        float scale = Max(x_lsize/(float)vp[mode-1].xs, y_lsize/(float)vp[mode-1].ys);
-        msg = scalingMSGraph2D(vp[mode-1], scale);
+        double scale = (double)Max(x_lsize/(float)vp[mode-1].xs, y_lsize/(float)vp[mode-1].ys);    // 従来の倍率
+        msg = scaling_diorama_texture(vp[mode-1], scale, x_lsize, y_lsize);
     }
     return msg;
 }
@@ -254,15 +372,18 @@ MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp)
 {
     MSGraph<uByte> msg;
 
+    if (!is_valid_image_size((long long)TRNT_TEXTURE_SIZE*x_region_num, (long long)TRNT_TEXTURE_SIZE*y_region_num, 3)) {
+        PRINT_MESG("TerrainTool::GenerateWeightedTexture: ERROR: invalid or too large texture size. region num = (%d, %d)\n", x_region_num, y_region_num);
+        return msg;
+    }
     int x_lsize = TRNT_TEXTURE_SIZE * x_region_num;
     int y_lsize = TRNT_TEXTURE_SIZE * y_region_num;
     msg.getm(x_lsize, y_lsize, 3);
-    if (msg.isNull()) return msg;
+    if (msg.isNull()) {
+        PRINT_MESG("TerrainTool::GenerateWeightedTexture: ERROR: no more memory! (%d, %d)\n", x_lsize, y_lsize);
+        return msg;
+    }
 
-    TerrainTexWeight tweight;
-    memset(&tweight, 0, sizeof(tweight));
-
-    float vscale = scale/xsize;
     for (int k=0; k<3; k++) {
         PRINT_MESG("GenerateWeightedTexture: generating region texture. %d/3\n", k+1);
 #ifdef WIN32
@@ -274,24 +395,11 @@ MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp)
             DisPatcher();
 #endif
             int jj = j*msg.xs + kk;
-            float dy = (float)j/y_lsize;
-            float ry = dy*ysize;                                    // Region Y座標
             for (int i=0; i<x_lsize; i++) {
 #ifdef WIN32
                 DisPatcher();
 #endif
-                float dx = (float)i/x_lsize;
-                float rx = dx*xsize;                                // Region X座標
-                tweight = GetTextureWeight((int)rx, (int)ry);
-                //
-                float sum = 0.0f;
-                for (int m=0; m<4; m++) {
-                    int cl = k;
-                    if (vp[m].zs==1) cl = 0;
-                    sum += tweight.w[m] * GetScalingPixel(&vp[m], vscale*vp[m].xs, dx*vp[m].xs, dy*vp[m].ys, cl);
-                }
-                if (sum>=256.0f) sum = 255.0f;
-                msg.gp[jj+i] = (int)sum;
+                msg.gp[jj+i] = WeightedTexturePixel(vp, i, j, k, x_lsize, y_lsize);
             }
         }
     }
@@ -299,10 +407,37 @@ MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp)
 }
 
 
+//
+// 重み付けテクスチャ（全体のサイズ x_lsize x y_lsize）の画素 (i, j, k) を計算する．
+//
+uByte  TerrainTool::WeightedTexturePixel(MSGraph<uByte>* vp, int i, int j, int k, int x_lsize, int y_lsize)
+{
+    float vscale = scale/xsize;
+    float dy = (float)j/y_lsize;
+    float ry = dy*ysize;                                    // Region Y座標
+    float dx = (float)i/x_lsize;
+    float rx = dx*xsize;                                    // Region X座標
+    TerrainTexWeight tweight = GetTextureWeight((int)rx, (int)ry);
+    //
+    float sum = 0.0f;
+    for (int m=0; m<4; m++) {
+        int cl = k;
+        if (vp[m].zs<3) cl = 0;     // グレースケール (+アルファ)
+        sum += tweight.w[m] * GetScalingPixel(&vp[m], vscale*vp[m].xs, dx*vp[m].xs, dy*vp[m].ys, cl);
+    }
+    if (sum>=256.0f) sum = 255.0f;
+    return (uByte)(int)sum;
+}
+
+
 int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
 {
     if (assets==NULL)  return JBXL_ARGS_ERROR;
     if (outpath==NULL) return JBXL_ARGS_ERROR;
+    if (r32.isNull()) {     // 標高データの読み込みに失敗している．GetTextureWeight() で使用する
+        PRINT_MESG("TerrainTool::GenerateTexture: ERROR: no height data!\n");
+        return JBXL_ERROR;
+    }
 
     MSGraph<uByte> vp[4];
     MSGraph<uByte> msg;
@@ -325,25 +460,72 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
         JPEG2KImage jpg = readJPEG2KFile(asset_path);
         vp[i] = JPEG2KImage2MSGraph<uByte>(jpg);
         jpg.free();
+        if (vp[i].isNull()) {   // texture decode is failed
+            PRINT_MESG("TerrainTool::GenerateTexture: ERROR: texture %s is invalid!\n", asset_path);
+            for (int j=0; j<=i; j++) vp[j].free();
+            return JBXL_ERROR;
+        }
     }
 
     //
     // Texture の生成
-    int mode = GetDioramaMode();
-    if (mode==0) msg = GenerateWeightedTexture(vp);
-    else         msg = GenerateDioramaTexture (vp, mode);
-    //
-    for (int i=0; i<4; i++) vp[i].free();
-    if (msg.isNull()) return JBXL_ERROR;
+    // テクスチャ全体を 1枚の画像として扱えない大きなリージョン（2048m 四方以上）では，全体の画像を作らずに，
+    // サブリージョンごとに画素を計算する（従来の大きさのリージョンは，従来どおり全体の画像から切り出す）．
+    int  mode  = GetDioramaMode();
+    bool whole = is_valid_image_size((long long)TRNT_TEXTURE_SIZE*x_region_num, (long long)TRNT_TEXTURE_SIZE*y_region_num, 3);
+    int  x_lsize = 0;
+    int  y_lsize = 0;
+    MSGraph<uByte> src;             // 大きなリージョンの Diorama の元画像
+    double dscale = 0.0;            // 大きなリージョンの Diorama の拡大率
+
+    if (whole) {
+        if (mode==0) msg = GenerateWeightedTexture(vp);
+        else         msg = GenerateDioramaTexture (vp, mode);
+        //
+        for (int i=0; i<4; i++) vp[i].free();
+        if (msg.isNull()) return JBXL_ERROR;
+        if (msg.zs<=0 || !is_valid_image_size(msg.xs, msg.ys, msg.zs)) {
+            PRINT_MESG("TerrainTool::GenerateTexture: ERROR: invalid texture size (%d, %d, %d)\n", msg.xs, msg.ys, msg.zs);
+            msg.free();
+            return JBXL_ERROR;
+        }
+        if ((long long)msg.xs<(long long)TRNT_TEXTURE_SIZE*x_region_num || (long long)msg.ys<(long long)TRNT_TEXTURE_SIZE*y_region_num) {
+            PRINT_MESG("TerrainTool::GenerateTexture: ERROR: generated texture is too small (%d, %d)\n", msg.xs, msg.ys);
+            msg.free();
+            return JBXL_ERROR;
+        }
+    }
+    else {
+        if (x_region_num<=0 || y_region_num<=0 ||
+            (long long)TRNT_TEXTURE_SIZE*x_region_num>INT_MAX || (long long)TRNT_TEXTURE_SIZE*y_region_num>INT_MAX) {
+            PRINT_MESG("TerrainTool::GenerateTexture: ERROR: invalid region number (%d, %d)\n", x_region_num, y_region_num);
+            for (int i=0; i<4; i++) vp[i].free();
+            return JBXL_ERROR;
+        }
+        x_lsize = TRNT_TEXTURE_SIZE * x_region_num;
+        y_lsize = TRNT_TEXTURE_SIZE * y_region_num;
+        PRINT_MESG("TerrainTool::GenerateTexture: large region (%d, %d). sub region textures are generated directly.\n", xsize, ysize);
+        //
+        if (mode>4) {
+            src = combine_diorama_texture(vp);
+            if (src.isNull()) {
+                for (int i=0; i<4; i++) vp[i].free();
+                return JBXL_ERROR;
+            }
+            dscale = diorama_scale(src, 4.0, x_lsize, y_lsize);                                     // 従来の倍率は 4.0
+        }
+        else if (mode>0) {
+            src = vp[mode-1];       // 参照のみ（vp[] と一緒に解放する）
+            dscale = diorama_scale(src, (double)Max(x_lsize/(float)src.xs, y_lsize/(float)src.ys), x_lsize, y_lsize);   // 従来の倍率
+        }
+    }
 
     //
     // Textureファイルの生成（256x256以上のTerrainは分割される）
+    int ret = JBXL_NORMAL;
     char* image_type = GetTextureExtension();
-    for (int rj=0; rj<y_region_num; rj++) {
-        int yy = (y_region_num-rj-1)*TRNT_TEXTURE_SIZE*msg.xs;
+    for (int rj=0; rj<y_region_num && ret==JBXL_NORMAL; rj++) {
         for (int ri=0; ri<x_region_num; ri++) {
-            int xx = ri*TRNT_TEXTURE_SIZE + yy;
-
             DEBUG_MODE {
                 if (x_region_num>1 || y_region_num>1) {
                     PRINT_MESG("TerrainTool::GenerateTexture: generating sub region texture. %02d/%d\n", count, x_region_num*y_region_num);
@@ -357,26 +539,65 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
 #endif
             MSGraph<uByte> region;
             region.set(TRNT_TEXTURE_SIZE, TRNT_TEXTURE_SIZE, 3);
+            if (region.isNull()) {
+                PRINT_MESG("TerrainTool::GenerateTexture: ERROR: no more memory!\n");
+                ret = JBXL_MALLOC_ERROR;
+                break;
+            }
 
-            for (int k=0; k<3; k++) {
-                int kk = k*region.xs*region.ys;
-                int vv = k*msg.xs*msg.ys;
-                for (int j=0; j<region.ys; j++) {
-                    int jj = j*region.xs + kk;
-                    int ww = j*msg.xs + xx + vv;
-                    for (int i=0; i<region.xs; i++) {
-                        region.gp[jj + i] = msg.gp[ww + i];
+            if (whole) {
+                int yy = (y_region_num-rj-1)*TRNT_TEXTURE_SIZE*msg.xs;
+                int xx = ri*TRNT_TEXTURE_SIZE + yy;
+                for (int k=0; k<3; k++) {
+                    int kk = k*region.xs*region.ys;
+                    int cl = (msg.zs<3) ? 0 : k;                // グレースケール (+アルファ) の場合はチャンネル 0 を使う
+                    int vv = cl*msg.xs*msg.ys;
+                    for (int j=0; j<region.ys; j++) {
+                        int jj = j*region.xs + kk;
+                        int ww = j*msg.xs + xx + vv;
+                        for (int i=0; i<region.xs; i++) {
+                            region.gp[jj + i] = msg.gp[ww + i];
+                        }
+                    }
+                }
+            }
+            else {
+                // 全体の画像での位置 (gi, gj) の画素を計算する（従来の切り出しと同じ位置）
+                int gx = ri*TRNT_TEXTURE_SIZE;
+                int gy = (y_region_num-rj-1)*TRNT_TEXTURE_SIZE;
+                for (int k=0; k<3; k++) {
+                    int kk = k*region.xs*region.ys;
+                    int cl = (!src.isNull() && src.zs<3) ? 0 : k;   // グレースケール (+アルファ) の場合はチャンネル 0 を使う
+                    for (int j=0; j<region.ys; j++) {
+#ifdef WIN32
+                        DisPatcher();
+#endif
+                        int jj = j*region.xs + kk;
+                        for (int i=0; i<region.xs; i++) {
+                            if (mode==0) region.gp[jj + i] = WeightedTexturePixel(vp, gx + i, gy + j, k, x_lsize, y_lsize);
+                            else         region.gp[jj + i] = diorama_scaled_pixel(&src, dscale, gx + i, gy + j, cl);
+                        }
                     }
                 }
             }
             region.color = GRAPH_COLOR_RGB;
 
             Buffer trrntex = dup_Buffer(terrainName);
-            if (x_region_num>1 || y_region_num>1) {
+            bool ok = (trrntex.buf!=NULL);
+            if (ok && (x_region_num>1 || y_region_num>1)) {
                 snprintf(num, L_OCT-1, "_%02d", count);
-                cat_s2Buffer(num, &trrntex);
+                if (cat_s2Buffer(num, &trrntex)<0) ok = false;
             }
             Buffer texfile = make_Buffer_bystr(outpath);
+            if (texfile.buf==NULL) ok = false;
+            if (!ok) {
+                PRINT_MESG("TerrainTool::GenerateTexture: ERROR: memory allocation error!\n");
+                region.free();
+                free_Buffer(&trrntex);
+                free_Buffer(&texfile);
+                ret = JBXL_MALLOC_ERROR;
+                break;
+            }
 
             MaterialParam param;
             param.setTextureName((char*)trrntex.buf);
@@ -390,18 +611,33 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
             if (paramstr!=NULL) ::free(paramstr);
 
             Buffer filename = make_Buffer_str(param.getTextureName());
-            canonical_filename_Buffer(&filename, TRUE);
-            cat_Buffer(&filename, &texfile);
-
-            if (textureFormat==JBXL_TEXTURE_TGA) {
-                TGAImage tga = MSGraph2TGAImage(region, true);
-                writeTGAFile((char*)texfile.buf, &tga);
-                tga.free();
+            if (filename.buf==NULL) ok = false;
+            else {
+                canonical_filename_Buffer(&filename, TRUE);
+                if (cat_Buffer(&filename, &texfile)<0) ok = false;
             }
-            else {  // default
-                PNGImage png = MSGraph2PNGImage(region);
-                writePNGFile((char*)texfile.buf, &png);
-                png.free();
+
+            if (!ok) {
+                PRINT_MESG("TerrainTool::GenerateTexture: ERROR: memory allocation error!\n");
+                ret = JBXL_MALLOC_ERROR;
+            }
+            else {
+                // 画像の変換に失敗した場合は，書き出し関数がデータ無しのエラーを返す
+                int wret = 0;
+                if (textureFormat==JBXL_TEXTURE_TGA) {
+                    TGAImage tga = MSGraph2TGAImage(region, true);
+                    wret = writeTGAFile((char*)texfile.buf, &tga);
+                    tga.free();
+                }
+                else {  // default
+                    PNGImage png = MSGraph2PNGImage(region);
+                    wret = writePNGFile((char*)texfile.buf, &png);
+                    png.free();
+                }
+                if (wret!=0) {
+                    PRINT_MESG("TerrainTool::GenerateTexture: ERROR: failed to write texture file %s (%d)\n", (char*)texfile.buf, wret);
+                    ret = JBXL_FILE_WRITE_ERROR;
+                }
             }
 
             param.free();
@@ -409,24 +645,35 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
             free_Buffer(&filename);
             free_Buffer(&trrntex);
             free_Buffer(&texfile);
+            if (ret!=JBXL_NORMAL) break;
 
             count++;
         }
     }
     msg.free();
-    return JBXL_NORMAL;
+    if (!whole) {
+        if (mode>4) src.free();
+        for (int i=0; i<4; i++) vp[i].free();
+    }
+    return ret;
 }
 
 
 //
 // for DAE/OBJ/STL/glTF
 //
-void  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
+//
+// 戻り値は，生成したサブリージョンのメッシュの数．
+// 全て生成できた場合は x_region_num*y_region_num に等しい．
+// （メッシュファイルの書き出し関数は戻り値を持たないため，書き込みの成否は含まない）
+//
+int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
 {
-    if (r32.isNull()) return;
+    if (r32.isNull()) return 0;
 
     char num[L_OCT];
     int  count = 0;
+    int  gnum  = 0;
 
     bool left;
     bool right;
@@ -462,6 +709,11 @@ void  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
 
             MSGraph<float> region;
             region.getm(isize, jsize);
+            if (region.isNull()) {
+                PRINT_MESG("TerrainTool::GenerateTerrain: ERROR: no more memory! sub region mesh %02d is skipped.\n", count);
+                count++;
+                continue;
+            }
             for (int j=0; j<jsize; j++) {
                 int jj = j*isize;
                 int ww = j*xsize + xx;
@@ -474,15 +726,33 @@ void  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
             Vector<float> center = Vector<float>(128.0f, 128.0f, waterHeight);
             shift = shift + center;
             ContourBaseData* facetdata = ContourBaseDataFromTerrainImage(region, -center, left, right, top, bottom, false);
+            if (facetdata==NULL) {
+                PRINT_MESG("TerrainTool::GenerateTerrain: ERROR: failed to generate sub region mesh %02d.\n", count);
+                region.free();
+                count++;
+                continue;
+            }
             //
             Buffer objname = dup_Buffer(terrainName);
-            if (x_region_num>1 || y_region_num>1) {
+            bool ok = (objname.buf!=NULL);
+            if (ok && (x_region_num>1 || y_region_num>1)) {
                 snprintf(num, L_OCT-1, "_%02d", count);
-                cat_s2Buffer(num, &objname);
+                if (cat_s2Buffer(num, &objname)<0) ok = false;
             }
 
             Buffer path = make_Buffer_bystr(outpath);
             Buffer texfile = dup_Buffer(objname);
+            if (path.buf==NULL || texfile.buf==NULL) ok = false;
+            if (!ok) {
+                PRINT_MESG("TerrainTool::GenerateTerrain: ERROR: memory allocation error! sub region mesh %02d is skipped.\n", count);
+                free_Buffer(&objname);
+                free_Buffer(&path);
+                free_Buffer(&texfile);
+                region.free();
+                freeContourBaseData(facetdata);
+                count++;
+                continue;
+            }
 
             MaterialParam param;
             param.setTextureName(get_file_name((char*)texfile.buf));
@@ -622,9 +892,10 @@ void  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
             freeContourBaseData(facetdata);
             freeMeshObjectData(data);
             count++;
+            gnum++;
         }
     }
-    return;
+    return gnum;
 }
 
 
@@ -639,7 +910,7 @@ void  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
 TerrainTexWeight  jbxl::GetTerrainBaseTextureWeight(float h, float min, float max)
 {
     TerrainTexWeight tweight;
-    memset(&tweight, sizeof(tweight), 0);
+    memset(&tweight, 0, sizeof(tweight));
 
 /*
     float dh = (max - min)/7.0;
@@ -669,6 +940,7 @@ TerrainTexWeight  jbxl::GetTerrainBaseTextureWeight(float h, float min, float ma
     // Referring to Singularity Viewer
     float hsz = (max - min)/2.0f;
     float dh  = hsz/4.0f;
+    if (fabs(dh)<1.0e-6f) dh = 1.0e-6f;     // min==max の場合の 0除算 (NaN) を避ける
 
     float h0  = min;
     float h1  = min + hsz;

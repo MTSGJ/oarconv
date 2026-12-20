@@ -1,0 +1,9 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <BuildType Name="Template" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="OARConvWin_2026.vcxproj" Id="b7c75abd-7926-4fd0-b9af-39eba3a53b60" />
+</Solution>

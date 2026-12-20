@@ -15,6 +15,7 @@ using namespace jbxl;
 int main(int argc, char** argv)
 {
     setlocale(LC_NUMERIC, "");      // 数字表記．システムから．
+    int exitcode = 0;
 
     Buffer inpdir  = init_Buffer();
     Buffer outdir  = init_Buffer();
@@ -80,6 +81,11 @@ int main(int argc, char** argv)
     OARTool oar;
     if (inpdir.buf==NULL && oarfile.buf!=NULL) {
         inpdir = oar.ExtractOAR(oarfile, 0750);
+        if (inpdir.buf==NULL) {
+            // 展開に失敗した場合は，カレントディレクトリのデータで代用しない
+            PRINT_MESG("%s : ERROR: failed to extract OAR file [%s]\n", argv[0], (char*)oarfile.buf);
+            exit(1);
+        }
     }
     if (inpdir.buf==NULL) {
         inpdir = make_Buffer_bystr(".");
@@ -103,7 +109,13 @@ int main(int argc, char** argv)
     oar.SetNoOffset(degeneracy);
     oar.SetProcJoints(procJoints);
     oar.SetPathInfo((char*)inpdir.buf, (char*)outdir.buf, (char*)astdir.buf);
-    oar.GetDataInfo();  // -f オプション（個別ファイル指定）があるので，成否は無視．
+    bool info = oar.GetDataInfo();
+    if (!info && infile.buf==NULL) {
+        // OAR の変換では，読み込みに失敗したら変換しない（出力フォルダも作らない）．
+        // -f オプション（個別ファイル指定）の場合は，従来どおり成否を問わない．
+        PRINT_MESG("%s : ERROR: failed to read OAR data [%s]\n", argv[0], (char*)inpdir.buf);
+        exit(1);
+    }
     oar.MakeOutputFolder();
     oar.SetTerrainShift(xshift, yshift, zshift);
  
@@ -119,7 +131,12 @@ int main(int argc, char** argv)
         if (strtnum==0) {
             oar.ReadTerrainData();
             oar.SetTerrainTextureScale(scale);
-            oar.GenerateTerrainDataFile();
+            int tnum = oar.GenerateTerrainDataFile();
+            if (tnum<oar.terrainNum) {
+                // 一部の地形を生成できなかった場合は，残りの変換を続けて，終了コードで知らせる
+                PRINT_MESG("%s : ERROR: failed to convert terrain data (%d/%d)\n", argv[0], tnum, oar.terrainNum);
+                exitcode = 1;
+            }
             strtnum = 1;
         }
         if (stopnum!=0) {
@@ -138,6 +155,6 @@ int main(int argc, char** argv)
     free_Buffer(&infile);
     free_Buffer(&oarfile);
 
-    return 0;
+    return exitcode;
 }
 

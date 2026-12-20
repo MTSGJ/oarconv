@@ -238,11 +238,35 @@ void    CBREPView::ExecRender()
 
 
 // 頂点バッファの準備
+//   vb: 面の頂点（facetno*3 個），lb: 辺の両端（facetno*6 個）．
+//   全ての輪郭の頂点（wing）の数が facetno*3 に一致する場合だけ作成する（描画は facetno 個の三角形として行う）．
 BOOL   CBREPView::PrepareVB()
 {
-	lpD3DDevice->CreateVertexBuffer(sizeof(SBREP_VERTEX)*facetno*3, 0, FVF_SBREP_VERTEX, D3DPOOL_MANAGED, &vb, NULL);
-	lpD3DDevice->CreateVertexBuffer(sizeof(SBREP_VERTEX)*facetno*6, 0, FVF_SBREP_VERTEX, D3DPOOL_MANAGED, &lb, NULL);
-	if (vb==NULL || lb==NULL) {			// メモリ確保失敗
+	// 頂点数とバイト数の検査．CreateVertexBuffer() の Length は UINT．
+	unsigned long long vnum = (unsigned long long)facetno*3;
+	unsigned long long wnum = 0;
+	BREP_CONTOUR_LIST::iterator icon;
+	for (icon=Solid->contours.begin(); icon!=Solid->contours.end() && wnum<=vnum; icon++) {
+		BREP_WING* first = (*icon)->wing;
+		if (first==NULL) continue;
+		BREP_WING* next = first;
+		do {
+			wnum++;
+			next = next->next;
+		} while (next!=first && next!=NULL && wnum<=vnum);
+	}
+	if (facetno==0 || wnum!=vnum || sizeof(SBREP_VERTEX)*vnum*2>(unsigned long long)UINT_MAX) {
+		if (!isNull(Solid->counter)) {		// カウンタが存在すればカウンタ自体を削除する．
+			delete (CProgressBarDLG*)(Solid->counter);
+			Solid->counter = NULL;
+		}
+		MessageBox(_T("CBREPView::PrepareVB: Invalid number of vertices"), _T("Error"));
+		return  FALSE;
+	}
+
+	HRESULT hcv = lpD3DDevice->CreateVertexBuffer((UINT)(sizeof(SBREP_VERTEX)*vnum),   0, FVF_SBREP_VERTEX, D3DPOOL_MANAGED, &vb, NULL);
+	HRESULT hcl = lpD3DDevice->CreateVertexBuffer((UINT)(sizeof(SBREP_VERTEX)*vnum*2), 0, FVF_SBREP_VERTEX, D3DPOOL_MANAGED, &lb, NULL);
+	if (FAILED(hcv) || FAILED(hcl) || vb==NULL || lb==NULL) {			// メモリ確保失敗
 		if (!isNull(Solid->counter)) {		// カウンタが存在すればカウンタ自体を削除する．
 			delete (CProgressBarDLG*)(Solid->counter);
 			Solid->counter = NULL;
@@ -252,9 +276,20 @@ BOOL   CBREPView::PrepareVB()
  		return  FALSE;
 	}
 
-	SBREP_VERTEX *v, *lv;
-	vb->Lock(0, 0, (void **)&v,  0);
-	lb->Lock(0, 0, (void **)&lv, 0);
+	SBREP_VERTEX *v = NULL, *lv = NULL;
+	HRESULT hrv = vb->Lock(0, 0, (void **)&v,  0);
+	HRESULT hrl = lb->Lock(0, 0, (void **)&lv, 0);
+	if (FAILED(hrv) || FAILED(hrl) || v==NULL || lv==NULL) {	// ロックできない場合は書き込まない
+		if (SUCCEEDED(hrv)) vb->Unlock();
+		if (SUCCEEDED(hrl)) lb->Unlock();
+		if (!isNull(Solid->counter)) {
+			delete (CProgressBarDLG*)(Solid->counter);
+			Solid->counter = NULL;
+		}
+		ReleaseVB();
+		MessageBox(_T("CBREPView::PrepareVB: Failed to lock the vertex buffer"), _T("Error"));
+		return  FALSE;
+	}
 
 	int intvl = 1;
 	BREP_CONTOUR_LIST contours = Solid->contours;

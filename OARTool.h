@@ -61,6 +61,15 @@ namespace  jbxl {
 
 #define  OART_TEXCNVT_ALT_TEXTURE   "89556747-24cb-43ed-920b-47caed15465f"      // 木目画像
 
+
+// ExtractTar() で今回の tar から書き込んだ OAR データの数（GetDataInfo() で使用する）
+typedef struct {
+    bool  archive;              // archive.xml
+    int   settings;             // settings/*.xml
+    int   terrains;             // terrains/*.r32
+    int   objects;              // objects/ 以下の *.xml
+} OARTarInfo;
+
 ///////////////////////////////////////////////////////////////////////////////////////
 // OARTool
 //
@@ -92,6 +101,9 @@ private:
     tList* landdataFiles;       // Files list in landata    
     tList* assetsFiles;         // Files list in assets     
     tList* objectsFiles;        // Files list in objects
+
+    Buffer tarPrefix;           // 最後に ExtractTar() で展開したディレクトリ（'/' 区切り）．展開していなければ空
+    OARTarInfo tarInfo;         // 最後に ExtractTar() で今回の tar から書き込んだ OAR データの数
 
     TerrainTool* terrain;       // pointer to TerrainTool
     TreeTool treeTool;
@@ -157,6 +169,7 @@ public:
 
     Buffer ExtractOAR(Buffer oarfile, mode_t mode);
     int    ExtractTar(Buffer dec, Buffer prefix, mode_t mode);
+    static int CountTarFiles(Buffer dec);    // tar データを検証し，エントリ数を返す（負数はエラー）
 
     // DAE/OBJ/STL/glTF
     int    GenerateObjectFromDataIndex(int startnum=1, int stopnum=-1, bool useBrep=false, char* command=NULL);

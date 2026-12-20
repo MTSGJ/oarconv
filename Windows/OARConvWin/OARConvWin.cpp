@@ -508,6 +508,7 @@ Buffer  COARConvWinApp::extractOARfile(CString fname, int* filenum)
 {
     char* fn = ts2mbs((LPCTSTR)fname);          // 要 free
     Buffer dec = init_Buffer();
+    if (filenum!=NULL) *filenum = 0;
     //
     PRINT_MESG("COARConvWinApp::extractOARfile: Wait a minute. Extracting OAR file... (%s)\n", fn);
     DisPatcher();
@@ -530,19 +531,21 @@ Buffer  COARConvWinApp::extractOARfile(CString fname, int* filenum)
     free_Buffer(&enc);
     //if (mbox != NULL) delete mbox;
 
-    // count file num
-    Tar_Header  tar_header;
-    long unsigned int size = 0;
-    long unsigned int datalen = (long unsigned int)(dec.vldsz - 1024);
-    *filenum = 0;
-    while (size < datalen) {
-        memcpy(&tar_header, (char*)&dec.buf[size], sizeof(Tar_Header));
-        size += sizeof(Tar_Header);
-        long unsigned int len = (long unsigned int)strtol(tar_header.size, NULL, 8);
-        if (len%512>0) len = (len/512 + 1)*512;
-        size += len;
-        if (*tar_header.typeflag!='L' && *tar_header.typeflag!='K') (*filenum)++;
+    // gz_decode_data() は解凍に失敗しても，解凍できたところまでのデータを返す
+    if (dec.state<0 || dec.buf==NULL || dec.vldsz<=0) {
+        PRINT_MESG("COARConvWinApp::extractOARfile: ERROR: failed to decode gzip data.\n");
+        free_Buffer(&dec);
+        return dec;
     }
+
+    // count file num (tar データ全体の構造も検証する)
+    int num = OARTool::CountTarFiles(dec);
+    if (num<0) {
+        PRINT_MESG("COARConvWinApp::extractOARfile: ERROR: invalid tar data (%d).\n", num);
+        free_Buffer(&dec);
+        return dec;
+    }
+    if (filenum!=NULL) *filenum = num;
     return dec;
 }
 
@@ -613,15 +616,27 @@ bool  COARConvWinApp::fileOpenOAR(CString fname)
     Buffer prefix = make_Buffer_bystr(fn);
     ::free(fn);
     
-    oarTool.ExtractTar(dec, prefix, 0750);
+    int ret = oarTool.ExtractTar(dec, prefix, 0750);
     free_Buffer(&dec);
     free_Buffer(&prefix);
 
     if (progress != NULL) {
-        progress->PutFill();
+        if (ret>=0) progress->PutFill();
         //DisPatcher();
         delete progress;
         ClearGlobalCounter();
+    }
+
+    // 展開に失敗した，またはキャンセルされた場合は，展開済みのデータを使用しない（ファイルは削除しない）
+    if (ret<0) {
+        if (ret==JBXL_CANCEL) {
+            PRINT_MESG("COARConvWinApp::fileOpenOAR: extracting OAR file is canceled.\n");
+        }
+        else {
+            PRINT_MESG("COARConvWinApp::fileOpenOAR: ERROR: failed to extract OAR file (%d).\n", ret);
+            MessageBoxDLG(IDS_STR_ERROR, IDS_STR_ERR_EXTRACT, MB_OK, pMainFrame);
+        }
+        return false;
     }
 
     bool chk = oarTool.GetDataInfo();
@@ -792,6 +807,10 @@ int   COARConvWinApp::_convertAllData()
         num = oarTool.GenerateTerrainDataFile();
         //
         if (mbox != NULL) delete mbox;
+        // 一部の地形を生成できなかった場合は知らせて，オブジェクトの変換を続ける
+        if (num < oarTool.terrainNum) {
+            MessageBoxDLG(IDS_STR_ERROR, IDS_STR_ERR_TERRAIN, MB_OK, m_pMainWnd);
+        }
     }
     //
     if (stopnum != 0) {
@@ -931,14 +950,24 @@ void  COARConvWinApp::solidOpenBrep(BREP_SOLID* solid, LPCTSTR title, int num)
 
     CExFrame* pfrm = CreateDocFrmView(pDocTemplBREP, this);
     if (pfrm != NULL) {
-        ((CBREPDoc*)(pfrm->pDoc))->Solid = solid;
-        ((CBREPDoc*)(pfrm->pDoc))->DataNum = num;
-        ((CBREPDoc*)(pfrm->pDoc))->WinApp = this;
+        CBREPDoc* pdoc = (CBREPDoc*)(pfrm->pDoc);
+        // CBREPDoc のコンストラクタが作った空のソリッドを解放してから置き換える．solid はドキュメントが解放する．
+        if (pdoc->Solid != NULL && pdoc->Solid != solid) delete pdoc->Solid;
+        pdoc->Solid = solid;
+        pdoc->DataNum = num;
+        pdoc->WinApp = this;
         int ret = ExecDocFrmView(pfrm);
-        if (pfrm->pDoc->pView != NULL) pfrm->pDoc->pView->SetTitle(title);
-        //
-        if (ret == 0) pfrm->pView->TimerStart();
-        else ExecDocFrmViewError(m_pMainWnd->m_hWnd, ret);
+        if (ret == 0) {
+            if (pfrm->pDoc->pView != NULL) pfrm->pDoc->pView->SetTitle(title);
+            pfrm->pView->TimerStart();
+        }
+        else {
+            // 失敗した場合，フレームは ExecDocFrmView() の中で破棄されている（pfrm は使えない）．
+            ExecDocFrmViewError(m_pMainWnd->m_hWnd, ret);
+        }
+    }
+    else {
+        delete solid;       // ドキュメントを作れなかった
     }
 
     return;
