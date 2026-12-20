@@ -430,6 +430,11 @@ assetsFiles  : Files list in assets
 objectsFiles : Files list in objects
 
 @return  pathOARの指すパスがOARのデータならば true, そうでないなら falseを返す．
+
+TODO: OAR Format 1.0（複数リージョン）への対応
+現在は OAR Format 0.x（単一リージョン）のみ対応．
+1.0 への対応には archive.xml のリージョン情報，
+regions/ 以下のディレクトリ構造及びリージョン間の相対座標の処理が必要となる．
 */
 bool  OARTool::GetDataInfo()
 {
