@@ -59,6 +59,7 @@ TriPolygonData*  TriPolygonDataFromSculptImage(MSGraph<uByte> grd,  int type, in
 TriPolygonData*  TriPolygonDataFromSculptJP2K(const char* jpegfile, int type, int* pnum);
 
 TriPolygonData*  GenerateGrayScaleSculpt(int* pnum);
+double           GetSculptSurfaceArea(MSGraph<uByte> grd, int type);    ///< 計算できない場合は -1.0
 
 
 ///////////////////////////////////////////////////////////////////////////////////////////////

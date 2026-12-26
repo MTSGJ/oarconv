@@ -595,3 +595,42 @@ void  SculptMesh::GetSculptResolution(int width, int height, int* sizeS, int* si
     *sizeT = sculpt_profile_points(t);
     return;
 }
+
+
+/**
+double  SculptMesh::GetSurfaceArea(void)
+
+Image2Coords() でサンプリングした頂点の格子 (sculptImage，スケール適用前の座標) の表面積を，
+SL Viewer の LLVolume::sculptGetSurfaceArea() と同じ方法で計算する．
+各四角形を (p1,p2,p3) と (p4,p2,p3) の 2つの三角形に分け，外積の長さの和の 1/2 を足し合わせる．
+p1=(s,t), p2=(s+1,t), p3=(s,t+1), p4=(s+1,t+1)．s は SL の path 方向，t は profile 方向のインデックス．
+GenerateMeshData() の三角形の分け方（対角線）とは異なるので，三角形の面積の和とは一般には一致しない．
+
+@return 表面積．sculptImage が無い（Image2Coords() の前，または失敗）場合は -1.0
+*/
+double  SculptMesh::GetSurfaceArea(void)
+{
+    int sizeS = (int)sculptImage.size();
+    if (sizeS<2) return -1.0;
+    int sizeT = (int)sculptImage[0].size();
+    if (sizeT<2) return -1.0;
+
+    double area = 0.0;
+    for (int s=0; s<sizeS-1; s++) {
+        // sculptImage[j] の j は SL の path 方向の逆順（j = sizeS-1-s）
+        const SCULPT_VECTOR_ARRAY& row0 = sculptImage[sizeS-1-s];
+        const SCULPT_VECTOR_ARRAY& row1 = sculptImage[sizeS-2-s];
+        if ((int)row0.size()<sizeT || (int)row1.size()<sizeT) return -1.0;
+        //
+        for (int t=0; t<sizeT-1; t++) {
+            const Vector<double>& p1 = row0[t];
+            const Vector<double>& p2 = row1[t];
+            const Vector<double>& p3 = row0[t+1];
+            const Vector<double>& p4 = row1[t+1];
+            Vector<double> cross1 = (p1 - p2)^(p1 - p3);
+            Vector<double> cross2 = (p4 - p2)^(p4 - p3);
+            area += (cross1.norm() + cross2.norm())/2.0;
+        }
+    }
+    return area;
+}

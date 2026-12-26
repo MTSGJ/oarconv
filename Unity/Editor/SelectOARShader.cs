@@ -62,12 +62,12 @@ public sealed class SelectOARShader : AssetPostprocessor
 //  private float rotate        = 0.0f;
     private char  kind          = 'O';   // O: Object, T: Tree, G: Grass, E: Earth
 
-    private const string HDRP_Shader   = "HDRP/Lit";
-    private const string URP_Shader    = "Universal Render Pipeline/Lit";
+    private const string HDRP_Shader     = "HDRP/Lit";
+    private const string URP_Shader      = "Universal Render Pipeline/Lit";
     private const string URP_UnlitShader = "Universal Render Pipeline/Unlit";
     private const string URP_ShaderPath  = "Packages/com.unity.render-pipelines.universal/Shaders/";
-    private const string BRP_Shader    = "Standard";
-    private const string NONE_Shader   = "NONE";
+    private const string BRP_Shader      = "Standard";
+    private const string NONE_Shader     = "NONE";
 
 
     public SelectOARShader() : base()

@@ -106,6 +106,12 @@
 // スカルプトマップはフル解像度（discard 0）で読み込まれ，4096以下なら縮小されない．
 #define  SCULPT_MAX_IMAGE_SIZE  4096
 
+// SL Viewer (llvolume.cpp: LLVolume::sculpt()) では，スカルプトマップから生成した（スケール適用前の）メッシュの表面積
+// (LLVolume::sculptGetSurfaceArea()) がこの範囲外の場合は，代わりの球 (sculptGenerateSpherePlaceholder()) が表示される．
+// 例えば一様な画像では全頂点が 1点に集まり，表面積は 0 になる．
+#define  SCULPT_MIN_AREA        0.002
+#define  SCULPT_MAX_AREA        384.0
+
 #define  SCULPT_IMAGE_ERROR     -1
 #define  SCULPT_IMAGE_NORMAL    0
 #define  SCULPT_IMAGE_MIRROR    1
@@ -180,6 +186,7 @@ public:
     void  execFlipV(void) {int sz=(int)uvs.size();for(int i=0;i<sz;i++){uvs[i].v=1.0f-uvs[i].v;}}
 
     void  GetSculptResolution(int width, int height, int* sizeS, int* sizeT);
+    double GetSurfaceArea(void);    ///< Image2Coords() 後の頂点の格子の表面積（SL Viewer と同じ計算）．計算できない場合は -1.0
 };
 
 

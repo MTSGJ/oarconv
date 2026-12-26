@@ -481,7 +481,16 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptJP2K(const char* jpegfile, int ty
         tridata = GenerateGrayScaleSculpt(pnum);
     }
     else if (grd.zs>1) {
-        tridata = TriPolygonDataFromSculptImage(grd, type, pnum);
+        // SL Viewer と同様に，マップから生成される形状の表面積が範囲外の場合（一様な画像で全頂点が 1点に集まる場合など）は，
+        // 代わりの球を使う．判定は三角ポリゴンデータを生成する前に行う．表面積を計算できない場合は従来の処理に任せる．
+        double area = GetSculptSurfaceArea(grd, type);
+        if (area!=-1.0 && !(area>=SCULPT_MIN_AREA && area<=SCULPT_MAX_AREA)) {
+            PRINT_MESG("JBXL::TriPolygonDataFromSculptJP2K: WARNING: surface area of sculpt mesh is out of range (%f). use placeholder. [%s]\n", area, jpegfile);
+            tridata = GenerateGrayScaleSculpt(pnum);
+        }
+        else {
+            tridata = TriPolygonDataFromSculptImage(grd, type, pnum);
+        }
         if (tridata==NULL) {
             // 小さすぎる画像など，メッシュを生成できない場合（SL Viewer でも正常なメッシュにならない）
             PRINT_MESG("JBXL::TriPolygonDataFromSculptJP2K: WARNING: cannot generate sculpt mesh (%d, %d). use placeholder. [%s]\n", grd.xs, grd.ys, jpegfile);
@@ -1507,5 +1516,33 @@ TriPolygonData*  jbxl::GenerateGrayScaleSculpt(int* pnum)
     primMesh.free();
 
     return tridata;
+}
+
+
+/**
+double  jbxl::GetSculptSurfaceArea(MSGraph<uByte> grd, int type)
+
+Sculpted Prim の画像データから生成される形状（スケール適用前）の表面積を，SL Viewer (LLVolume::sculptGetSurfaceArea()) と
+同じ方法で計算する．頂点のサンプリングは TriPolygonDataFromSculptImage() と同じ SculptMesh::Image2Coords() を使う．
+
+@param grd   Sculpted Primのデータの入った画像データ（RGB または RGBA）．
+@param type  Sculpted Primのタイプ
+@return 表面積．画像が不正，小さすぎる，またはメモリ不足で計算できない場合は -1.0
+*/
+double  jbxl::GetSculptSurfaceArea(MSGraph<uByte> grd, int type)
+{
+    if (grd.isNull()) return -1.0;
+
+    double area = -1.0;
+    SculptMesh sculptMesh(type);
+    try {
+        if (sculptMesh.Image2Coords(grd)) area = sculptMesh.GetSurfaceArea();
+    }
+    catch (const std::bad_alloc&) {
+        PRINT_MESG("JBXL::GetSculptSurfaceArea: ERROR: out of memory!!\n");
+        area = -1.0;
+    }
+    sculptMesh.free();
+    return area;
 }
 
