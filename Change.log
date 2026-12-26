@@ -4,7 +4,7 @@
     fix UE plugin OARSelectMaterial (v1.3.0: keep materials of glTF/GLB imports, log levels, rebuilt for UE 5.7.2)
     add notes for UnityChan_Kai_1_4_0_Assets (Unity Toon Shader) to README.md
 
-1.9.0 (working)
+1.9.0
     follow JunkBox_Lib v1.11.0 (TriPolygonData is allocated with new[], link OpenJPEG 2.5 in lib64)
     fix Water.cs for newer Unity versions (object ID handling, deprecated FlareLayer)
     fix crash of DAE and glTF output with an empty TextureEntry (JunkBox_Lib)
