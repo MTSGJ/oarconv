@@ -743,13 +743,14 @@ void  PrimMeshParam::init(bool base_init)
 
 
 //
+// p の独立した複製を作る（Buffer，affineTrans の行列，materialParam も複製する）．
+// 自分が持っていたデータは解放しないので，所有している場合は先に free() すること．
 void  PrimMeshParam::dup(PrimMeshParam p)
 {
-    *this = p;
+    PrimShapeParam::dup(p);
 
-    for (int i=0; i<PRIM_MATERIAL_NUM; i++) {
-        materialParam[i].dup(p.materialParam[i]);
-    }
+    pathNodes = p.pathNodes;
+    stepRevol = p.stepRevol;
 }
 
 
@@ -894,6 +895,9 @@ PrimMesh::PrimMesh(int sds, int hsds, PrimMeshParam mesh)
 
     sides = sds;
     hollowSides = hsds;
+    // meshParam はこの PrimMesh が所有する独立した複製とし，free() で解放する．
+    // コンストラクタが確保した meshParam の行列を解放してから複製する．
+    meshParam.free();
     meshParam.dup(mesh);
 
     if (sides<3) sides = 3;

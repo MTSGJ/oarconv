@@ -33,6 +33,7 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
     ContourBaseData*  facetdata = NULL;
     int tri_num   = 0;
     int facet_num = 0;
+    bool avatar   = false;      // メッシュアバター（またはその構成メッシュ）
 
     DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: start.\n");
     DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: Mesh Type is 0x%02x\n", param.sculptType);
@@ -47,7 +48,18 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
             return NULL;
         }
         DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: tridata from TriPolygonDataFromLLMeshFile()\n");
-        tridata = TriPolygonDataFromLLMeshFile(path, &facet_num, &tri_num, skin_joint);
+        // メッシュアバターの判定のため，Joint データを要求されていない（Process Joints OFF）場合も
+        // スキン情報を読み込む．判定は Process Joints の ON/OFF に依らない．
+        SkinJointData* joint = NULL;
+        tridata = TriPolygonDataFromLLMeshFile(path, &facet_num, &tri_num, &joint);
+        avatar  = isMeshAvatarSkin(joint);
+        if (skin_joint!=NULL) {
+            *skin_joint = joint;
+        }
+        else if (joint!=NULL) {
+            joint->free();
+            delete joint;
+        }
     }
 
     // Sculpted Prim
@@ -103,6 +115,7 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
                 mparam.texture.setAlphaChannel(hasValidAlphaChannel(mparam.getTextureName(), resourceList));
                 //if (mparam.texture.hasAlphaChannel()) mparam.setTransparent(MTRL_DEFAULT_ALPHA);
                 mparam.setKind('O');
+                mparam.setAvatar(avatar);
                 char* paramstr = mparam.getBase64Params();
                 if (paramstr!=NULL) {
                     mparam.setParamString(paramstr);
@@ -130,6 +143,7 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
             mparam.texture.setAlphaChannel(hasValidAlphaChannel(mparam.getTextureName(), resourceList));
             //if (mparam.texture.isSetAlpha()) mparam.setTransparent(MTRL_DEFAULT_ALPHA);
             mparam.setKind('O');
+            mparam.setAvatar(avatar);
             char* paramstr = mparam.getBase64Params();
             if (paramstr!=NULL) {
                 mparam.setParamString(paramstr);
@@ -563,6 +577,27 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptImage(MSGraph<uByte> grd, int typ
 //
 // @sa http://wiki.secondlife.com/wiki/Mesh/Mesh_Asset_Format
 //
+
+
+/**
+bool  jbxl::isMeshAvatarSkin(SkinJointData* skin_joint)
+
+メッシュアバター（またはその構成メッシュ）のスキンか．@n
+経験的な判定である．OpenSim (Second Life) のスキンはアバターの骨格にだけ割り当てられるので，
+スキン（joint_names）を持つメッシュをメッシュアバターとみなす．@n
+ジョイント名では人型かどうかを区別できない（人型でないアニメッシュも同じ骨格の名前を使う）ため，
+人型以外のもの（アニメッシュの NPC，馬，ドラゴン等のスキン付きメッシュ）もメッシュアバターと判定される．@n
+この判定結果は MaterialParam の avatar（Base64 属性の byte 12）として DAE と GLB/glTF の両方に渡され，
+DAE（Unity の SelectOARShader.cs）と GLB（GLTFDataTool.cpp）で同じ条件の判定に使われる．
+
+@param skin_joint SkinJointDataFromLLMesh() で読み込んだデータ．NULL ならスキン無し．
+*/
+bool  jbxl::isMeshAvatarSkin(SkinJointData* skin_joint)
+{
+    if (skin_joint==NULL) return false;
+    if (skin_joint->num_joints<=0) return false;
+    return true;
+}
 
 
 /**

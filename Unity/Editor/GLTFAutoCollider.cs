@@ -23,7 +23,12 @@ public class GLTFAutoCollider
 
     private static void OnHierarchyChanged()
     {
+#if UNITY_6000_7_OR_NEWER
+        // Unity 6.7 で FindObjectsSortMode を取る版は非推奨になった（並び順は使っていない）．既定では非アクティブなものは含まない
+        GameObject[] allObjects = Object.FindObjectsByType<GameObject>();
+#else
         GameObject[] allObjects = Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None);
+#endif
         foreach (GameObject obj in allObjects) {
             Transform parent = obj.transform.parent;
             if (obj.GetComponent<Collider>()==null && parent!=null) {

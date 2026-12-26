@@ -261,7 +261,7 @@ public:
     virtual ~PrimMesh(void) {}
 
     void  init(void);
-    void  free(void) { clear();}
+    void  free(void) { clear(); meshParam.free();}  // meshParam はこの PrimMesh が所有する（コンストラクタで複製したもの）
     void  clear(void);
     void  clear_data(void);
 

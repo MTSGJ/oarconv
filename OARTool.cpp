@@ -2005,7 +2005,7 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
                         else PRINT_MESG("OARTool::generateSolidData: WARNING: Joints template xml file is not found!\n");
                     }
                     dae->addShell(mesh, collider, skin_joint, joints_template);
-                    joints_template = NULL;         // joints_tempalte は出力用のデータに組み込まれ，最後に dae 内で freeされる
+                    joints_template = NULL;         // joints_template の所有権は dae に移る．出力用のデータに組み込まれるか，dae 内で解放される
                 }
                 // OBJ
                 else if (format==JBXL_3D_FORMAT_OBJ) {

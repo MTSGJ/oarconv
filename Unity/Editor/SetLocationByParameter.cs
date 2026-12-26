@@ -13,7 +13,7 @@ using UnityEditor;
 
 public sealed class SetLocationByPatameter : EditorWindow
 {
-	static string _magicSTR = "metaverse_jp_net_";
+	const string _magicSTR = "metaverse_jp_net_";    // 定数（Unity 6.7 の UAL0010/UAL0013 対応．静的フィールドにしない）
 	
     static SetLocationByPatameter()
     {

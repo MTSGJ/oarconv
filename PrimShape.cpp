@@ -965,6 +965,7 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
         PrimBaseShape rparam;
         if (n==0) {     // 最初の(ROOT)プリム
             rparam.GetBaseParamFromXML(lp->altp, NULL);
+            base.free();                    // コンストラクタが確保した行列（base だけが所有）を解放してから複製する
             base.dup(rparam.affineTrans);
         }
         else {          // 子プリム

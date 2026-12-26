@@ -66,6 +66,7 @@ TriPolygonData*  GenerateGrayScaleSculpt(int* pnum);
 // @sa http://wiki.secondlife.com/wiki/Mesh/Mesh_Asset_Format
 
 SkinJointData*   SkinJointDataFromLLMesh(uByte* mesh, int sz);
+bool             isMeshAvatarSkin(SkinJointData* skin_joint);
 TriPolygonData*  TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, int* pnum);
 TriPolygonData*  TriPolygonDataFromLLMeshFile(const char* filename,  int* fnum, int* pnum, SkinJointData** skin_joint);
 
