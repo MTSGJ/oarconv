@@ -39,6 +39,9 @@
 - https://blackjack.nsl.tuis.ac.jp/video/OARConvWin1.6.0_UE_Demo.mp4 (v1.6.0 for UE)
 
 ### Latest Version
+* v1.9.1 (2026/12/27)
+  * fix Unity and UE related issues (Unity Editor extensions, UE plugin OARSelectMaterial v1.3.0)
+
 * v1.9.0 (2026/12/17)
   * debuged using LLM (ChatGPT codex and Claude code)
 
@@ -167,6 +170,14 @@ make
   
 ### Screen Shot
 <img src="https://github.com/fumihax/oarconv/assets/95947474/b5779945-fa2c-48e6-a7eb-2db346d2b670" width="25%" >
+
+
+## Notes for Unity
+### UnityChan_Kai_1_4_0_Assets
+- UnityChan_Kai_1_4_0_Assets requires Unity Toon Shader (UTS3).
+- In Unity, open Window > Package Manager and select Install package by name (Add package by name in older versions). Enter `com.unity.toonshader` and install the package.
+- If UnityChan prefabs appear pink (magenta), make sure that Unity Toon Shader is installed.
+- See https://docs.unity3d.com/Packages/com.unity.toonshader@latest for details.
 
 
 ## Addresses of thanks.

@@ -43,6 +43,8 @@ public class OARSelectMaterial : ModuleRules
 				"StaticMeshEditor",
 				"UnrealEd",            // Editor 以外で使用できない
                 "EditorSubsystem",
+				"InterchangeCore",      // インポート元の形式の判定
+				"InterchangeEngine",
 				// ... add private dependencies that you statically link with here ...	
 			}
             );

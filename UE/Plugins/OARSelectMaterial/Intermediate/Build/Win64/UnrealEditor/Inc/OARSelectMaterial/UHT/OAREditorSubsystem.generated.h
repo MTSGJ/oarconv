@@ -20,7 +20,7 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
 struct Z_Construct_UClass_UOAREditorSubsystem_Statics;
 OARSELECTMATERIAL_API UClass* Z_Construct_UClass_UOAREditorSubsystem_NoRegister();
 
-#define FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_37_INCLASS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_54_INCLASS_NO_PURE_DECLS \
 private: \
 	static void StaticRegisterNativesUOAREditorSubsystem(); \
 	friend struct ::Z_Construct_UClass_UOAREditorSubsystem_Statics; \
@@ -31,7 +31,7 @@ public: \
 	DECLARE_SERIALIZER(UOAREditorSubsystem)
 
 
-#define FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_37_ENHANCED_CONSTRUCTORS \
+#define FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_54_ENHANCED_CONSTRUCTORS \
 	/** Standard constructor, called after all reflected properties have been initialized */ \
 	NO_API UOAREditorSubsystem(); \
 	/** Deleted move- and copy-constructors, should never be used */ \
@@ -43,12 +43,12 @@ public: \
 	NO_API virtual ~UOAREditorSubsystem();
 
 
-#define FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_34_PROLOG
-#define FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_37_GENERATED_BODY \
+#define FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_51_PROLOG
+#define FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_54_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_37_INCLASS_NO_PURE_DECLS \
-	FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_37_ENHANCED_CONSTRUCTORS \
+	FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_54_INCLASS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h_54_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -58,6 +58,6 @@ class UOAREditorSubsystem;
 // ********** End Class UOAREditorSubsystem ********************************************************
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h
+#define CURRENT_FILE_ID FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h
 
 PRAGMA_ENABLE_DEPRECATION_WARNINGS

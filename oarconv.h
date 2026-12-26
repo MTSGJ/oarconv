@@ -6,7 +6,7 @@
 #include "oarconv_help.h"
 
 
-#define OARCONV_VERSION           "1.9.0" // 20261217 debugged using LLM (ChatGPT codex and Claude code)
+#define OARCONV_VERSION           "1.9.1" // 20261227 fix Unity and UE related issues
 //#define OARCONV_VERSION           "1.8.3" // 20240918 implemented a function to expand OAR file
 //#define OARCONV_VERSION           "1.8.2" // 20240915 For complex skeleton
 //#define OARCONV_VERSION           "1.8.1" // 20240912 fix Unity/Editor/GLTFAutoCollider.cs, output Folder.

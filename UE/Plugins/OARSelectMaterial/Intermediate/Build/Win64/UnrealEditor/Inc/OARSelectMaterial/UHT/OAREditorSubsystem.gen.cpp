@@ -52,14 +52,10 @@ struct Z_Construct_UClass_UOAREditorSubsystem_Statics
 {
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Class_MetaDataParams[] = {
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/**\n * OARSELECTMATERIAL_API\n */" },
-#endif
 		{ "IncludePath", "OAREditorSubsystem.h" },
 		{ "ModuleRelativePath", "Public/OAREditorSubsystem.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "OARSELECTMATERIAL_API" },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -108,15 +104,15 @@ UOAREditorSubsystem::~UOAREditorSubsystem() {}
 // ********** End Class UOAREditorSubsystem ********************************************************
 
 // ********** Begin Registration *******************************************************************
-struct Z_CompiledInDeferFile_FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics
+struct Z_CompiledInDeferFile_FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics
 {
 	static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
-		{ Z_Construct_UClass_UOAREditorSubsystem, UOAREditorSubsystem::StaticClass, TEXT("UOAREditorSubsystem"), &Z_Registration_Info_UClass_UOAREditorSubsystem, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UOAREditorSubsystem), 458922433U) },
+		{ Z_Construct_UClass_UOAREditorSubsystem, UOAREditorSubsystem::StaticClass, TEXT("UOAREditorSubsystem"), &Z_Registration_Info_UClass_UOAREditorSubsystem, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UOAREditorSubsystem), 1240298334U) },
 	};
-}; // Z_CompiledInDeferFile_FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics 
-static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_990531864{
+}; // Z_CompiledInDeferFile_FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics 
+static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_3487228898{
 	TEXT("/Script/OARSelectMaterial"),
-	Z_CompiledInDeferFile_FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics::ClassInfo, UE_ARRAY_COUNT(Z_CompiledInDeferFile_FID_V7_2_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics::ClassInfo),
+	Z_CompiledInDeferFile_FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics::ClassInfo, UE_ARRAY_COUNT(Z_CompiledInDeferFile_FID_HostProject_Plugins_OARSelectMaterial_Source_OARSelectMaterial_Public_OAREditorSubsystem_h__Script_OARSelectMaterial_Statics::ClassInfo),
 	nullptr, 0,
 	nullptr, 0,
 };

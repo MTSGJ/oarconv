@@ -9,6 +9,7 @@
 #define  MATERIAL_BASE64_SIZE       32
 #define  MATERIAL_PARAMS_SIZE       24
 #define  MATERIAL_PARAMS_KIND       (MATERIAL_PARAMS_SIZE - 1)
+#define  MATERIAL_NAME_PREFIX       "MATERIAL_"     // OAR 用のマテリアル名: MATERIAL_[テクスチャ名]_[パラメータ(Base64 32文字)]
 
 #define  MATERIAL_SHADER_TREE       "/OARSelectMaterial/Material/OAR_Tree"
 #define  MATERIAL_SHADER_EARTH      "/OARSelectMaterial/Material/OAR_Earth"
@@ -19,6 +20,13 @@
 #define  OBJ_PHANTOM_PREFIX         "UNC_"
 #define  OBJ_COLLIDER_PREFIX        "UCP_"
 
+// インポート元の形式の判定に使う UE 5.7 のクラスとパス（クラスが見つからない場合は判定不能として元のマテリアルを保持する）
+#define  INTERCHANGE_OBJ_TRANSLATOR     "/Script/InterchangeImport.InterchangeOBJTranslator"
+#define  INTERCHANGE_FBX_TRANSLATOR     "/Script/InterchangeImport.InterchangeFbxTranslator"
+#define  INTERCHANGE_GLTF_TRANSLATOR    "/Script/InterchangeImport.InterchangeGLTFTranslator"
+#define  INTERCHANGE_GLTF_PIPELINE      "/Script/InterchangePipelines.InterchangeGLTFPipeline"
+#define  INTERCHANGE_GLTF_MATERIAL_DIR  "/InterchangeAssets/gltf/"
+
 
 #include "CoreMinimal.h"
 #include "EditorSubsystem.h"
@@ -26,6 +34,15 @@
 #include "StaticMeshEditorSubsystem.h"
 
 #include "OAREditorSubsystem.generated.h"
+
+
+// インポート元の形式の判定結果
+enum class EOARImportCheck : uint8
+{
+	Replace,        // OBJ/FBX: OAR 用のマテリアルに差し替える
+	KeepGltf,       // glTF/GLB であることが明確: UE 標準のマテリアルを保持する（正常な経路）
+	KeepUnknown,    // 形式不明，矛盾，元ファイルの欠損など: 元のマテリアルを保持する
+};
 
 
 /**
@@ -65,5 +82,6 @@ public:
 	UMaterialInterface* SelectMaterialInterface();
 
 	FString GetTexturePath(FString mtl_path, FString mtl_name);
-	void    GetTextureParams(FString mtl_name);
+	bool    GetTextureParams(FString mtl_name);		// OAR 用の有効なパラメータを取得できた場合だけ true（失敗時はメンバを変更しない）
+	EOARImportCheck CheckImportFormat(UFactory* Factory, UStaticMesh* mesh, FString& reason);	// インポート元の形式の判定（差し替えるのは Replace の場合だけ）
 };
