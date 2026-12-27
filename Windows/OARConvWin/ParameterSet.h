@@ -56,6 +56,7 @@ public:
     int      outputFormat;        // ファイルフォーマット DAE, OBJ, STL
     BOOL     noOffset;
     BOOL     procJoints;
+    BOOL     lindenTree;          // リンデンツリーを生成する
 
     float    terrainScale;
     float    xShift;

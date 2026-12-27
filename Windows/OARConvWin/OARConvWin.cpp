@@ -231,6 +231,7 @@ BOOL  COARConvWinApp::InitInstance()
     oarTool.SetDataFormat(appParam.outputFormat);
     oarTool.SetNoOffset(appParam.noOffset);
     oarTool.SetProcJoints(appParam.procJoints);
+    oarTool.SetLindenTree(appParam.lindenTree ? true : false);
     //
     updateMenuBar();
     updateStatusBar(_T(""), _T(""));
@@ -429,6 +430,7 @@ void  COARConvWinApp::OnOutFormatDialog()
     oarTool.SetDataFormat(appParam.outputFormat);
     oarTool.SetNoOffset(appParam.noOffset);
     oarTool.SetProcJoints(appParam.procJoints);
+    oarTool.SetLindenTree(appParam.lindenTree ? true : false);
     appParam.saveConfigFile();
 
     if (hasData) updateStatusBar(getOARFolder(), getOutFolder());  // appParam.outFolder
@@ -741,6 +743,7 @@ void  COARConvWinApp::setupParameters(CString path, CString file, CString oarf)
     oarTool.SetDataFormat(appParam.outputFormat);
     oarTool.SetNoOffset(appParam.noOffset);
     oarTool.SetProcJoints(appParam.procJoints);
+    oarTool.SetLindenTree(appParam.lindenTree ? true : false);
     oarTool.SetPathInfo(oardir, outdir, (char*)assetsFolder.buf);
     ::free(oardir);
     ::free(outdir);
@@ -1095,6 +1098,8 @@ void  COARConvWinApp::updateStatusBar(CString oar_path, CString out_path)
     else if (appParam.outputFormat == JBXL_3D_FORMAT_STL_A) prefix = _T(" STL | ");
     else if (appParam.outputFormat == JBXL_3D_FORMAT_STL_B) prefix = _T(" STL | ");
     else                                                    prefix = _T(" NONE | ");
+
+    if (appParam.lindenTree) prefix += _T("LTREE | ");
 
     if (appParam.outputEngine == JBXL_3D_ENGINE_UNITY)   prefix += _T("UNITY | ");
     else if (appParam.outputEngine == JBXL_3D_ENGINE_UE) prefix += _T("UE | ");

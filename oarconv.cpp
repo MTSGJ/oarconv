@@ -38,6 +38,7 @@ int main(int argc, char** argv)
     bool  degeneracy = false;
     bool  useBrep = false;      // required
     bool  procJoints = false;
+    bool  lindenTree = false;
 
     for (int i=1; i<argc; i++) {
         if      (!strcmp(argv[i], "-i")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &inpdir); i++;}}
@@ -71,6 +72,7 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--dg"))   { degeneracy = true;}
         else if (!strcmp(argv[i], "--nooffset")) { degeneracy = true;}
         else if (!strcmp(argv[i], "--joint")){ procJoints = true;}
+        else if (!strcmp(argv[i], "--ltree")){ lindenTree = true;}   // リンデンツリーを生成する
         else if (!strcmp(argv[i], "--help")) { oarconv_help(stdout); exit(0);}
         else  {
             PRINT_MESG("%s : unknown option [%s]\n", argv[0], argv[i]);
@@ -108,6 +110,7 @@ int main(int argc, char** argv)
     oar.SetTextureFormat(texture);
     oar.SetNoOffset(degeneracy);
     oar.SetProcJoints(procJoints);
+    oar.SetLindenTree(lindenTree);
     oar.SetPathInfo((char*)inpdir.buf, (char*)outdir.buf, (char*)astdir.buf);
     bool info = oar.GetDataInfo();
     if (!info && infile.buf==NULL) {

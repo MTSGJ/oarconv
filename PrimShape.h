@@ -183,6 +183,7 @@ public:
     Buffer  ObjFlags;
 
     AffineTrans<double> affineTrans;
+    bool    RotationFinite;     // XML の回転（RotationOffset）が正規化の前に有限値だったか（子プリムではルートプリムの回転も含む）
     MaterialParam materialParam[PRIM_MATERIAL_NUM];
     Buffer  materialName[PRIM_MATERIAL_NUM];
 
@@ -203,7 +204,7 @@ public:
     //char* GetMaterialName(int n) { return (char*)materialName[n].buf;}
     //void  SetMaterialName(char* name, int n) { if(name!=NULL) materialName[n] = make_Buffer_bystr(name);}
 
-    void    GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base);
+    void    GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base, bool baseRotationFinite=true);
     void    GetMaterialParams(tList* resourceList);
 
     void    GetTextureEntry(tXML* xml);

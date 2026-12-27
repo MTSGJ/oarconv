@@ -11,6 +11,7 @@
 
 #include <random>
 #include <cmath>
+#include <cfloat>
 
 
 using namespace jbxl;
@@ -261,6 +262,115 @@ MeshObjectData*  TreeTool::GenerateTree(PrimBaseShape pbs, int ndiv)
     data->affineTrans->computeMatrix();
 
     primMesh.clear();
+    return data;
+}
+
+
+//
+// リンデンツリーの位置，回転，スケールの検査用
+//
+static const char*  ltree_name(PrimBaseShape& shape)
+{
+    if (shape.ObjectUUID.buf!=NULL) return (const char*)shape.ObjectUUID.buf;
+    if (shape.ObjectName.buf!=NULL) return (const char*)shape.ObjectName.buf;
+    return "(unknown)";
+}
+
+
+/**
+リンデンツリーのメッシュデータの生成．Second Life Viewer と同じ形状の木を生成する（LindenTree.cpp）．
+スケールと位置の補正，アルファの閾値は Second Life Viewer Source Code の indra/newview/llvotree.cpp
+（LLVOTree::updateMesh()）と indra/newview/lldrawpooltree.cpp を参考にした．
+
+@param pbs        基本情報が格納された形状変数．木の種類は pbs.Stateに格納されている．
+@param lod        枝の円柱の詳細度（0〜3．0 が最も細かい）．
+
+位置，回転，スケールに非有限値（NaN, Inf）がある場合，スケールが全て 0 の場合，変換後の座標が
+float の範囲を超える場合は，エラーを表示して NULL を返す（その木は出力しない）．
+回転は，正規化の前の XML の値（子プリムではルートプリムの値も）を PrimBaseShape::RotationFinite で調べる．
+
+@return  Meshデータ．失敗した場合は NULL
+*/
+MeshObjectData*  TreeTool::GenerateLindenTree(PrimBaseShape pbs, int lod)
+{
+    set_shape(pbs);
+    int species = LindenTreeSpeciesIndex(shape.State);
+    DEBUG_MODE PRINT_MESG("TreeTool::GenerateLindenTree: species of tree is %d\n", species);
+
+    // LLVOTree::updateMesh(): 一様スケール |scale|*0.05．位置は Z方向に 0.1m 下げる（木を地面に埋める）
+    double sx = shape.affineTrans.getScaleX();
+    double sy = shape.affineTrans.getScaleY();
+    double sz = shape.affineTrans.getScaleZ();
+    double px = shape.affineTrans.getShiftX();
+    double py = shape.affineTrans.getShiftY();
+    double pz = shape.affineTrans.getShiftZ() - 0.1;
+    double qs = shape.affineTrans.getRotationS();
+    double qx = shape.affineTrans.getRotationX();
+    double qy = shape.affineTrans.getRotationY();
+    double qz = shape.affineTrans.getRotationZ();
+    // XML の回転に NaN が含まれる場合，Quaternion::normalize() が単位回転にするので，qs〜qz では検出できない．
+    // 正規化の前の検査結果を使う．
+    if (!shape.RotationFinite) {
+        PRINT_MESG("TreeTool::GenerateLindenTree: ERROR: invalid (non-finite) rotation in the object data. skip the tree %s\n", ltree_name(shape));
+        return NULL;
+    }
+    if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz) ||
+        !std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz) ||
+        !std::isfinite(qs) || !std::isfinite(qx) || !std::isfinite(qy) || !std::isfinite(qz)) {
+        PRINT_MESG("TreeTool::GenerateLindenTree: ERROR: invalid (non-finite) position, rotation or scale. skip the tree %s\n", ltree_name(shape));
+        return NULL;
+    }
+    double radius = sqrt(sx*sx + sy*sy + sz*sz)*0.05;
+    if (!(radius>0.0) || !std::isfinite(radius)) {
+        PRINT_MESG("TreeTool::GenerateLindenTree: ERROR: scale of the tree is zero. skip the tree %s\n", ltree_name(shape));
+        return NULL;
+    }
+
+    LindenTreeMesh tree;
+    if (!GenerateLindenTreeMesh(species, tree, lod) || tree.num<=0) {
+        PRINT_MESG("TreeTool::GenerateLindenTree: ERROR: failed to generate the tree mesh\n");
+        return NULL;
+    }
+
+    // 出力形式（glTF, DAE, FBX, STL 等）の座標は float なので，変換後の座標が float の範囲に収まるか調べる．
+    // 回転は長さを変えないので，|変換後の座標| <= radius*|ローカル座標| + |位置| で評価する．
+    double maxlen = 0.0;
+    for (int i=0; i<tree.num; i++) {
+        double len = sqrt(tree.vertex[i].norm2());     // norm() は Vector::n を書き換えるので使わない
+        if (len>maxlen) maxlen = len;
+    }
+    double maxpos = radius*maxlen + sqrt(px*px + py*py + pz*pz);
+    if (!std::isfinite(maxpos) || maxpos>(double)FLT_MAX) {
+        PRINT_MESG("TreeTool::GenerateLindenTree: ERROR: position or scale of the tree is too large for output. skip the tree %s\n", ltree_name(shape));
+        return NULL;
+    }
+
+    // Material Paramter（幹と葉は 1枚のテクスチャを使う）
+    MaterialParam mparam;
+    mparam.setTextureName(LindenTreeSpeciesTable[species].texture_id);
+    mparam.texture.setColor(1.0f, 1.0f, 1.0f, 1.0f);
+    mparam.texture.setAlphaMode(MATERIAL_ALPHA_MASKING);
+    mparam.texture.setAlphaCutoff(0.5);             // LLDrawPoolTree: setMinimumAlpha(0.5f)
+    mparam.setKind('T');                            // T: Tree
+    char* paramstr = mparam.getBase64Params();
+    mparam.setParamString(paramstr);
+    if (paramstr!=NULL) ::free(paramstr);
+
+    MeshObjectData* data = new MeshObjectData((char*)shape.ObjectName.buf);
+    bool ret = data->addData(tree.vertex, tree.normal, tree.texcrd, NULL, tree.num, &mparam, false);
+    mparam.free();
+    tree.free();
+    if (!ret) {
+        PRINT_MESG("TreeTool::GenerateLindenTree: ERROR: failed to add the tree mesh\n");
+        freeMeshObjectData(data);
+        return NULL;
+    }
+
+    data->setAffineTrans(shape.affineTrans);
+    data->affineTrans->setScale(radius, radius, radius);
+    data->affineTrans->addShift(0.0, 0.0, -0.1);
+    data->affineTrans->computeMatrix();
+
     return data;
 }
 

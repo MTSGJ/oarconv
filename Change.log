@@ -1,4 +1,13 @@
 #
+(unreleased, v2.0 branch)
+    add Linden trees with the same shape as the SL viewer (ported from llvotree.cpp, noise.cpp and trees.xml of the SL viewer, LGPL 2.1)
+    select Linden trees with the --ltree option or the "Linden Trees" checkbox of OARConvWin (billboard trees remain the default)
+    skip a Linden tree whose position, rotation or scale is not finite, whose scale is zero, or whose coordinates exceed the range of float (with an error message)
+    check the rotation of a Linden tree in the object data before normalization (NaN was treated as no rotation). a child prim is also checked with the rotation of its root prim
+    output Linden trees with alphaMode MASK (alphaCutoff 0.5) in glTF/GLB. billboard trees and grass remain BLEND (needs GLTFData::tree_alpha_mask of JunkBox_Lib)
+    free the output data of an object when no shape of it is generated (memory leak)
+    fix a memory leak and a division by zero in the STL output with degenerate triangles (needs BREPLib/MathLib of JunkBox_Lib)
+
 1.9.1
     fix Unity Editor extensions (SelectOARShader.cs etc.)
     fix UE plugin OARSelectMaterial (v1.3.0: keep materials of glTF/GLB imports, log levels, rebuilt for UE 5.7.2)

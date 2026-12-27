@@ -41,6 +41,7 @@
 #define IDC_RADIO_UE                    31148
 #define IDC_CHECK_JOINTS                31150
 #define IDC_CHECK_OFFSET                31151
+#define IDC_CHECK_LTREE                 31152
 #define IDC_OBJLIST_FIND                31244
 #define IDC_LIST_CONV                   31245
 #define IDC_LIST_OBJECTS                31246

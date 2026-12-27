@@ -8,12 +8,13 @@ Unless otherwise specified, the original OAR Converter
 source code is licensed under the BSD 3-Clause License.
 
 The SculptMesher module (SculptMesher.cpp and SculptMesher.h)
-contains code adapted from the Second Life Viewer and is
+and the LindenTree module (LindenTree.cpp and LindenTree.h)
+contain code adapted from the Second Life Viewer and are
 distributed under the GNU Lesser General Public License,
 version 2.1 only (LGPL-2.1-only).
 Existing BSD copyright and license notices are retained.
 
-Distribution of binaries incorporating this module is
+Distribution of binaries incorporating these modules is
 subject to the applicable requirements of the LGPL 2.1.
 
 See Licenses/SecondLifeViewer.License/ for the license text,

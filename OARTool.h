@@ -143,6 +143,7 @@ private:
     int    textureFormat;
     bool   noOffset;        // UE用 縮退
     bool   procJoints;
+    bool   lindenTree;      // リンデンツリー（ビューアーと同じ形状の木）を生成する
 
 public:
     void   SetPathInfo(const char* oardir, const char* outdir, const char* astdir);
@@ -156,6 +157,7 @@ public:
     void   SetTextureFormat(int f) { textureFormat = f; }
     void   SetNoOffset(bool b){ noOffset = b; }
     void   SetProcJoints(bool b){ procJoints = b; }
+    void   SetLindenTree(bool b){ lindenTree = b; }
     void   SetOutPath(char* path) { set_outpath(path);}
 
     int    GetEngine(void) { return engine;}
@@ -164,6 +166,7 @@ public:
     char*  GetTextureExtension(void) { return get_graphic_extension(textureFormat);}  // not free
     bool   GetNoOffset(void) { return noOffset;}
     bool   GetProcJoints(void) { return procJoints;}
+    bool   GetLindenTree(void) { return lindenTree;}
     tList* GetObjectsList(void) { return objectsFiles;}
     char*  GetOutPath(void) { return get_outpath(); }   // not free
 

@@ -34,6 +34,7 @@
 #include "PrimShape.h"
 
 #include <new>
+#include <cmath>
 
 
 // バイト列から値を読む．境界が揃っていない位置でも読めるように memcpy を使う（バイトの並びは従来通り処理系のまま）．
@@ -157,6 +158,7 @@ void  PrimBaseShape::init(void)
     ObjFlags        = init_Buffer();
 
     // AffineTrans は自身のコンストラクタで初期化される．
+    RotationFinite  = true;
 
     for (int i=0; i<PRIM_MATERIAL_NUM; i++) materialParam[i].init();
     for (int i=0; i<PRIM_MATERIAL_NUM; i++) materialName[i] = init_Buffer();
@@ -267,8 +269,9 @@ OARの object用 XMLデータをから基本形状データを読み込む．
 
 @param xml 処理する XMLデータ．
 @param base ルートプリムのアフィン変換へのポインタ．回転部分を使用する．
+@param baseRotationFinite ルートプリムの XML の回転が有限値だったか（RotationFinite）．base が NULL の場合は使用しない．
 */
-void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base)
+void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base, bool baseRotationFinite)
 {
     if (xml==NULL) return;
     init();
@@ -381,6 +384,12 @@ void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base)
     double roty = (double)get_xml_float_content_bystr(xml, "<RotationOffset><Y>");
     double rotz = (double)get_xml_float_content_bystr(xml, "<RotationOffset><Z>");
     double rots = (double)get_xml_float_content_bystr(xml, "<RotationOffset><W>");
+    // 回転は計算の途中（Quaternion::normalize()）で，NaN を含む場合も単位回転になるので，正規化と合成の前に検査結果を記録する．
+    // 全成分が 0 又は要素が無い場合は有限値なので，従来どおり単位回転として扱う．
+    // 子プリムでは，ルートプリムの回転が有限値でなければ，合成した回転も無効とする．
+    // 現在，この結果を使うのはリンデンツリーの生成（TreeTool::GenerateLindenTree()）だけである．
+    RotationFinite = std::isfinite(rots) && std::isfinite(rotx) && std::isfinite(roty) && std::isfinite(rotz);
+    if (base!=NULL && !baseRotationFinite) RotationFinite = false;
     affineTrans.setRotation(rots, rotx, roty, rotz);
     if (base!=NULL) {
         affineTrans.setRotation(base->getRotation() * affineTrans.getRotation());
@@ -960,6 +969,7 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
     memset(shapes, 0, count*sizeof(PrimBaseShape));
 
     AffineTrans<double> base;   // ROOTプリムのアフィン変換
+    bool base_rotation_finite = true;   // ROOTプリムの XML の回転が有限値か
     int n = 0;
     while (lp!=NULL) {
         PrimBaseShape rparam;
@@ -967,9 +977,10 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
             rparam.GetBaseParamFromXML(lp->altp, NULL);
             base.free();                    // コンストラクタが確保した行列（base だけが所有）を解放してから複製する
             base.dup(rparam.affineTrans);
+            base_rotation_finite = rparam.RotationFinite;
         }
         else {          // 子プリム
-            rparam.GetBaseParamFromXML(lp->altp, &base);
+            rparam.GetBaseParamFromXML(lp->altp, &base, base_rotation_finite);
         }
         rparam.GetMaterialParams(rsclist);
         new(&shapes[n]) PrimBaseShape();

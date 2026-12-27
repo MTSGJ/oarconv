@@ -36,6 +36,9 @@
     <ClCompile Include="..\..\TreeTool.cpp">
       <Filter>ソースファイル</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\LindenTree.cpp">
+      <Filter>ソースファイル</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\GeneralTool.h">
@@ -63,6 +66,9 @@
       <Filter>ヘッダファイル</Filter>
     </ClInclude>
     <ClInclude Include="..\..\TreeTool.h">
+      <Filter>ヘッダファイル</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\LindenTree.h">
       <Filter>ヘッダファイル</Filter>
     </ClInclude>
     <ClInclude Include="..\..\LogDocTool.h">

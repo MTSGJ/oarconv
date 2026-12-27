@@ -64,6 +64,7 @@ void  OARTool::init(void)
     textureFormat   = JBXL_TEXTURE_PNG;
     noOffset        = false;
     procJoints      = false;
+    lindenTree      = false;
     terrainNum      = 0;
     terrain         = NULL;     // pointer to TerrainSetteings
 
@@ -1801,6 +1802,7 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
         gltf->setEngine(engine);
         gltf->glb_out = false;
         if (format==JBXL_3D_FORMAT_GLB) gltf->glb_out = true;
+        gltf->tree_alpha_mask = lindenTree;     // リンデンツリーは MASK で出力する（従来の木と草は BLEND）
     }
     // FBX
     else if (format==JBXL_3D_FORMAT_FBX) {
@@ -1848,7 +1850,9 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
             //shapes[s].affineTrans.addShift(-xsize/2.0f + terrainShift.x, -ysize/2.0f + terrainShift.y, -waterHeight + terrainShift.z);
             shapes[s].affineTrans.addShift(terrainShift);
             shapes[s].affineTrans.computeMatrix();
-            MeshObjectData* mesh = treeTool.GenerateTree(shapes[s], 0);
+            MeshObjectData* mesh = NULL;
+            if (lindenTree) mesh = treeTool.GenerateLindenTree(shapes[s]);    // ビューアーと同じ形状の木（--ltree）
+            else            mesh = treeTool.GenerateTree(shapes[s], 0);
             //
             if (mesh!=NULL) {
                 if (isRequiredTexture(format)) {    // STLの場合は不必要
@@ -2091,6 +2095,13 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
             return (void*)stl;
         }
     }
+
+    // 出力する形状が無い場合（全ての形状の生成に失敗した場合など）は，確保したデータを解放する
+    if (dae!=NULL)  freeColladaXML(dae);
+    if (obj!=NULL)  freeOBJData(obj);
+    if (gltf!=NULL) freeGLTFData(gltf);
+    if (fbx!=NULL)  freeFBXData(fbx);
+    if (stl!=NULL)  freeBrepSolidList(stl);
     return NULL;
 }
 

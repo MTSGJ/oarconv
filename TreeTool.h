@@ -16,6 +16,7 @@
 #include "ContourBaseData.h"
 
 #include "TerrainTool.h"
+#include "LindenTree.h"
 
 
 #define  TREM_GRASS_NUM_RATE        0.1
@@ -123,6 +124,7 @@ public:
     char*   GetGrassTexture(int kind=-1);
 
     MeshObjectData*  GenerateTree (PrimBaseShape pbs, int ndiv);
+    MeshObjectData*  GenerateLindenTree(PrimBaseShape pbs, int lod=0);
     MeshObjectData*  GenerateGrass(PrimBaseShape pbs, TerrainTool* terrain);
 };
 

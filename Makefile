@@ -58,7 +58,7 @@ endif
 
 SUBJ = oarconv mktree
 
-OBJS = oarconv_help.o OARTool.o TerrainTool.o TreeTool.o MeshMaker.o GeneralTool.o PrimMesher.o PrimShape.o SculptMesher.o TerrainMesher.o
+OBJS = oarconv_help.o OARTool.o TerrainTool.o TreeTool.o LindenTree.o MeshMaker.o GeneralTool.o PrimMesher.o PrimShape.o SculptMesher.o TerrainMesher.o
 
 all: $(SUBJ)
 
@@ -77,6 +77,9 @@ PrimShape.h: LogDocTool.h
 
 SculptMesher.h: LogDocTool.h
 	$(TH) SculptMesher.h
+
+TreeTool.h: LindenTree.h
+	$(TH) TreeTool.h
 
 TerrainMesher.h: LogDocTool.h
 	$(TH) TerrainMesher.h

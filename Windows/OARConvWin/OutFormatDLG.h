@@ -20,6 +20,7 @@ protected:
     int      outputEngine;
     BOOL     noOffset;          // No Offset
     BOOL     procJoints;
+    BOOL     lindenTree;        // リンデンツリーを生成する
 //
 protected:
     CButton* outputDaeButton;
@@ -34,6 +35,7 @@ protected:
 
     CButton* procJointsButton;
     CButton* noOffsetButton;
+    CButton* lindenTreeButton;
 
 public:
     void     getParameters(CParameterSet* param);

@@ -19,6 +19,7 @@ COutFormatDLG::COutFormatDLG(CParameterSet* param, CWnd* pParent /*=NULL*/)
 	outputFormat  = param->outputFormat;
 	noOffset      = param->noOffset;
 	procJoints    = param->procJoints;
+	lindenTree    = param->lindenTree;
 
 	outputDaeButton   = NULL;
 	outputObjButton   = NULL;
@@ -32,6 +33,7 @@ COutFormatDLG::COutFormatDLG(CParameterSet* param, CWnd* pParent /*=NULL*/)
 
 	procJointsButton  = NULL;
 	noOffsetButton    = NULL;
+	lindenTreeButton  = NULL;
 }
 
 
@@ -46,6 +48,7 @@ void  COutFormatDLG::getParameters(CParameterSet* param)
 	param->outputFormat = outputFormat;
 	param->noOffset     = noOffset;
 	param->procJoints   = procJoints;
+	param->lindenTree   = lindenTree;
 
 	if (outputFormat == JBXL_3D_FORMAT_DAE) {
 		param->prefixOUT = param->prefixDAE;
@@ -93,6 +96,7 @@ BOOL COutFormatDLG::OnInitDialog()
 	outputUEButton    = (CButton*)GetDlgItem(IDC_RADIO_UE);
 	procJointsButton  = (CButton*)GetDlgItem(IDC_CHECK_JOINTS);
 	noOffsetButton    = (CButton*)GetDlgItem(IDC_CHECK_OFFSET);
+	lindenTreeButton  = (CButton*)GetDlgItem(IDC_CHECK_LTREE);
 
 	outputDaeButton->SetCheck(0);
 	outputObjButton->SetCheck(0);
@@ -144,6 +148,9 @@ BOOL COutFormatDLG::OnInitDialog()
 	if (noOffset) noOffsetButton->SetCheck(1);
 	else          noOffsetButton->SetCheck(0);
 
+	if (lindenTree) lindenTreeButton->SetCheck(1);
+	else            lindenTreeButton->SetCheck(0);
+
 	return TRUE;
 }
 
@@ -168,6 +175,8 @@ void COutFormatDLG::OnOK()
 	else                              procJoints = FALSE;
 	if (noOffsetButton->GetCheck())   noOffset = TRUE;
 	else                              noOffset = FALSE;
+	if (lindenTreeButton->GetCheck()) lindenTree = TRUE;
+	else                              lindenTree = FALSE;
 
 	CDialogEx::OnOK();
 }
