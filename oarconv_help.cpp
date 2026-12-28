@@ -13,7 +13,7 @@ void  oarconv_help(FILE* fp)
     fprintf(fp, "         [-s start_no.] [-e end_no.]\n");
     fprintf(fp, "         [-x shift_of_x_direction] [-y shift_of_y_direction] [-z shift_of_z_direction]\n");
     fprintf(fp, "         [--oar OAR_file]\n");
-    fprintf(fp, "         [--dae | --obj | --gltf | --glb | --stl] [--unity | --ue] [--dg | --nooffset] [--joint] [--ltree] [--noavatar]\n");
+    fprintf(fp, "         [--dae | --obj | --gltf | --glb | --fbx | --stl] [--unity | --ue] [--dg | --nooffset] [--joint] [--ltree] [--noavatar]\n");
     fprintf(fp, "         [-d] [-v] [-h | --help]\n");
     fprintf(fp, "\n");
 
@@ -35,6 +35,7 @@ void  oarconv_help(FILE* fp)
     fprintf(fp, "   --obj : output Wavefront OBJ file(s).\n");
     fprintf(fp, "   --gltf: output glTF file(s).\n");
     fprintf(fp, "   --glb : output glb file(s). \n");
+    fprintf(fp, "   --fbx : output FBX (binary 7.4) file(s). joints (skins) are not supported yet.\n");
     fprintf(fp, "   --stl : output STL ASCII file(s).\n");
     fprintf(fp, "   --unity : for Unity Engine.\n");
     fprintf(fp, "   --ue  : for Unreal Engine.\n");

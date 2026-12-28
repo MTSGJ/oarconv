@@ -2248,7 +2248,7 @@ void  OARTool::outputSolidData(int format, const char* fname, void* solid)
             //fbx->outputFile((char*)out_fname.buf, (char*)pathOUT.buf, OART_DEFAULT_PTM_DIR, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
         }
         /**/
-        fbx->outputFile((char*)out_fname.buf, (char*)pathOUT.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
+        fbx->outputFile((char*)out_fname.buf, (char*)out_path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);   // 他の形式と同じく Phantoms/Solids に出力する
     }
 
     // STL

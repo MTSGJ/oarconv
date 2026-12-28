@@ -26,6 +26,9 @@
     fix the correspondence of the submesh data of meshes. each submesh (face) uses only its own TriangleList, Position, Normal, TexCoord0, Weights and domains; a face without TriangleList or Position has no polygon but keeps its face number (material). when only some faces lack Normal/TexCoord0/Weights, default values are used for those faces
     the face numbers of meshes follow the SL viewer: every element of the top-level array of a LOD (including NoGeometry submeshes) uses a face number (material). a NoGeometry submesh has no polygon. the TexCoord0Domain of each face is used, and a face without a valid TexCoord0Domain uses the default domain (0,0)-(1,1)
     face normals are used for meshes without Normal (such meshes were not exported). a zero-length binary in the LLSD of meshes is a valid empty value (needs llsd_tool of JunkBox_Lib). objects without geometry are not exported in glTF/GLB (needs GLTFDataTool of JunkBox_Lib)
+    add the FBX output (--fbx, binary FBX 7.4, written without the FBX SDK): static meshes with normals, UVs, materials (diffuse color, opacity, glow) and diffuse textures (Textures/ relative to the FBX). joints (skins) are not supported yet. the FBX radio button of OARConvWin is enabled (needs FBXDataTool of JunkBox_Lib)
+    FBX files are output to Phantoms/ or Solids/ like the other formats
+    fix the normals of the OBJ output of shells with a non-uniform scale (the normals were only rotated) (needs OBJDataTool of JunkBox_Lib)
 
 1.9.1
     fix Unity Editor extensions (SelectOARShader.cs etc.)

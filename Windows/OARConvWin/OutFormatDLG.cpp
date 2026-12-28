@@ -109,9 +109,6 @@ BOOL COutFormatDLG::OnInitDialog()
 	outputFbxButton->SetCheck(0);
 	outputStlButton->SetCheck(0);
 
-	// Not Implement yet
-	outputFbxButton->EnableWindow(FALSE);
-
 	if (outputFormat == JBXL_3D_FORMAT_DAE) {
 		outputDaeButton->SetCheck(1);
 		OnBnClickedRadioDae();

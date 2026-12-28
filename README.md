@@ -90,7 +90,7 @@
          [-s start_no.] [-e end_no.]
          [-x shift_of_x_direction] [-y shift_of_y_direction] [-z shift_of_z_direction]
          [--oar OAR_file]
-         [--dae | --obj | --gltf | --glb | --stl] [--unity | --ue] [--dg | --nooffset] [--joint] [--noavatar]
+         [--dae | --obj | --gltf | --glb | --fbx | --stl] [--unity | --ue] [--dg | --nooffset] [--joint] [--noavatar]
          [-d] [-v] [-h | --help]
  
    -i : specify OAR directory. default is ./
@@ -109,6 +109,7 @@
    --obj : output Wavefront OBJ file(s).
    --gltf: output glTF file(s).
    --glb : output glb file(s).
+   --fbx : output FBX (binary 7.4) file(s). joints (skins) are not supported yet.
    --stl : output STL ASCII file(s).
    --unity : for Unity Engine.
    --ue  : for Unreal Engine.
