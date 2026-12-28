@@ -42,7 +42,34 @@ namespace  jbxl {
 ///////////////////////////////////////////////////////////////////////////////////////////////
 //
 
-MeshObjectData*  MeshObjectDataFromPrimShape(PrimBaseShape shape, tList* resourceList, bool useBrep, SkinJointData** skin_joint);
+/**
+メッシュの頂点を変形するインターフェイス．非メッシュアバターのリグ付きメッシュの装着物を，
+アバターの骨格に合わせて変形するために使用する（AvatarTool.cpp）．
+*/
+class  MeshVertexDeformer
+{
+public:
+    enum {
+        DEFORM_FAILED = -1,     ///< 変形の対象だが変形できなかった．tridata は変更されていない．メッシュは出力しない
+        DEFORM_NONE   =  0,     ///< 変形の対象ではない（通常のメッシュとして出力する）
+        DEFORM_DONE   =  1      ///< 変形した．affine に出力時のアフィン変換が設定されている
+    };
+    virtual ~MeshVertexDeformer(void) {}
+    /**
+    tridata の頂点と法線を変形する．DEFORM_DONE 以外の場合は tridata と affine を変更しない（全ての頂点の変形に成功した場合だけ書き換える）．
+    skin は NULL の場合がある．
+    */
+    virtual int  deform(TriPolygonData* tridata, int tri_num, SkinJointData* skin, AffineTrans<double>& affine) = 0;
+    /**
+    deformer が変形に使用するスキン情報を指定する場合は true を返し，*skin にそのスキン情報（スキン情報が無いメッシュの場合は NULL）を入れる．
+    true の場合，MeshObjectDataFromPrimShape() はメッシュファイルのスキン情報を読まない（解凍もしない）．*skin の所有権は deformer に残る．
+    false の場合（既定）は，従来通りメッシュファイルのスキン情報を読んで deform() に渡す．
+    */
+    virtual bool  getSkin(SkinJointData** skin) { (void)skin; return false;}
+};
+
+
+MeshObjectData*  MeshObjectDataFromPrimShape(PrimBaseShape shape, tList* resourceList, bool useBrep, SkinJointData** skin_joint, MeshVertexDeformer* deformer=NULL);
 
 PrimMesh         GeneratePrimMesh(PrimMeshParam param);
 TriPolygonData*  TriPolygonDataFromPrimMesh(PrimMesh primMesh, int* fnum, int* pnum);
@@ -67,6 +94,9 @@ double           GetSculptSurfaceArea(MSGraph<uByte> grd, int type);    ///< 計
 // @sa http://wiki.secondlife.com/wiki/Mesh/Mesh_Asset_Format
 
 SkinJointData*   SkinJointDataFromLLMesh(uByte* mesh, int sz);
+SkinJointData*   SkinJointDataFromSkinXML(tXML* skin);
+tXML*            GetLLsdSkinRootMap(tXML* skin);                       ///< スキン情報の XML のルートの map
+tXML*            GetLLsdMapValue(tXML* map, const char* key);           ///< LLSD の map の直下だけを調べる
 bool             isMeshAvatarSkin(SkinJointData* skin_joint);
 TriPolygonData*  TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, int* pnum);
 TriPolygonData*  TriPolygonDataFromLLMeshFile(const char* filename,  int* fnum, int* pnum, SkinJointData** skin_joint);

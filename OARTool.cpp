@@ -10,6 +10,9 @@
 
 #include <new>
 #include <climits>
+#include <vector>
+#include <stdint.h>
+#include <zlib.h>
 
 #ifndef WIN32
     #include <fcntl.h>
@@ -65,6 +68,7 @@ void  OARTool::init(void)
     noOffset        = false;
     procJoints      = false;
     lindenTree      = false;
+    systemAvatar    = true;     // 外見ノートカードからアバターを出力する（既定）
     terrainNum      = 0;
     terrain         = NULL;     // pointer to TerrainSetteings
 
@@ -131,6 +135,7 @@ void  OARTool::clear_path(void)
     free_Buffer(&pathTRR);
     //free_Buffer(&pathTEX);
     free_Buffer(&pathAST);
+    avatarTool.free();      // アセットディレクトリが変わるので，アバターのデータは次に必要になった時に読み直す
 }
 
 
@@ -338,6 +343,7 @@ void  OARTool::ChangePathInfo(const char* oardir, const char* outdir, const char
     if (astdir != NULL) {
         free_Buffer(&pathAST);
         pathAST = make_Buffer_bystr(astdir);
+        avatarTool.free();
     }
 }
 
@@ -1650,6 +1656,7 @@ int  OARTool::GenerateObjectFromDataIndex(int startnum, int stopnum, bool useBre
             void* solid = generateSolidData(dataFormat, file_path, num, useBrep, command);
             outputSolidData(dataFormat, get_file_name(file_path), solid);
             freeSolidData(dataFormat, solid);
+            if (systemAvatar) generateAvatarData(dataFormat, file_path, useBrep, command);    // 非メッシュアバター（--noavatar で無効）
             //
             if (counter!=NULL) {
                 if (counter->cancel) break;
@@ -1692,6 +1699,7 @@ int  OARTool::GenerateObjectFromDataList(int* objlist, int objnum, bool useBrep,
             void* solid = generateSolidData(dataFormat, file_path, num + 1, useBrep, command);
             outputSolidData(dataFormat, file_path, solid);
             freeSolidData(dataFormat, solid);
+            if (systemAvatar) generateAvatarData(dataFormat, file_path, useBrep, command);    // 非メッシュアバター（--noavatar で無効）
             //
             if (counter!=NULL) {
                 if (counter->cancel) break;
@@ -1725,6 +1733,7 @@ void  OARTool::GenerateObjectFromDataFile(char* file_path, bool useBrep, char* c
     void* solid = generateSolidData(dataFormat, file_path, 1, useBrep, command);
     outputSolidData(dataFormat, get_file_name(file_path), solid);
     freeSolidData(dataFormat, solid);
+    if (systemAvatar) generateAvatarData(dataFormat, file_path, useBrep, command);        // 非メッシュアバター（--noavatar で無効）
     del_tList(&AlphaChannelList);
 
     return;
@@ -1757,9 +1766,12 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
     int shno = 0;
     PrimBaseShape* shapes;
     //
+    std::vector<AvatarNotecardItem> notecards;     // 非メッシュアバター（--noavatar で無効）の外見ノートカードの候補
+    avatarRequests.clear();
     tXML* sxml = xml_parse_file(fname);
     if (sxml!=NULL) {
         shapes = CreatePrimBaseShapesFromXML(sxml, assetsFiles, &shno); // Shapeデータ．shnoはデータの数
+        if (systemAvatar) notecards = FindNotecardItems(sxml);
         del_all_xml(&sxml);
         if (shapes==NULL || shno<=0) {
             PRINT_MESG("OARTool::GenerateSolid: WARNING: not found shape data in %s (skip)\n", fname);
@@ -2056,6 +2068,40 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
         free_Buffer(&tex_path);
     }
 
+    //
+    // 非メッシュアバター（既定で有効．--noavatar で無効）．外見ノートカードを持つプリムを記録する．アバターはこのオブジェクトとは
+    // 別の Solid のオブジェクトとして generateAvatarData() で出力する（元のオブジェクトの出力先やコライダーに影響させないため）．
+    for (size_t nc=0; nc<notecards.size(); nc++) {
+        int container = -1;
+        for (int s=0; s<shno; s++) {
+            if (shapes[s].ObjectUUID.buf!=NULL && !strcasecmp((const char*)shapes[s].ObjectUUID.buf, notecards[nc].part.c_str())) {
+                container = s;
+                break;
+            }
+        }
+        // ノートカードを持つプリム．上のループで地形のシフト（terrainShift）が加えられている
+        if (container<0 || shapes[container].PCode!=PRIM_PCODE_PRIM) continue;
+
+        AvatarRequest req;
+        Buffer nc_path = dup_Buffer(pathOAR);
+#ifdef WIN32
+        cat_s2Buffer("assets\\", &nc_path);
+#else
+        cat_s2Buffer("assets/", &nc_path);
+#endif
+        cat_s2Buffer(notecards[nc].asset.c_str(), &nc_path);      // UUID であることは FindNotecardItems() で確認済み
+        cat_s2Buffer("_notecard.txt", &nc_path);
+        req.notecard = (const char*)nc_path.buf;
+        free_Buffer(&nc_path);
+        req.asset           = notecards[nc].asset;
+        req.place.pos       = shapes[container].affineTrans.getShift();
+        req.place.scale     = shapes[container].affineTrans.getScale();
+        req.place.rot       = shapes[container].affineTrans.getRotation();
+        req.place.rotFinite = shapes[container].RotationFinite;
+        req.place.name      = (shapes[container].ObjectName.buf!=NULL) ? (const char*)shapes[container].ObjectName.buf : "";
+        avatarRequests.push_back(req);
+    }
+
     for (int s=0; s<shno; s++) shapes[s].free();
     ::free(shapes);
 
@@ -2253,6 +2299,204 @@ void  OARTool::freeSolidData(int format, void* solid)
 }
 
 
+/**
+int  OARTool::generateAvatarData(int format, const char* fname, bool useBrep, char* command)
+
+非メッシュアバター（既定で有効．--noavatar で無効）を出力する．generateSolidData() が記録した外見ノートカード（avatarRequests）ごとに，
+アバター 1体（体と装着物）を元のオブジェクトとは別のファイルとして，Solid のオブジェクト（Solids．UE の場合は UCP_ 付き）として出力する．
+元のプリムが Phantom でもアバターは Solid とする（既存の Solid のオブジェクトと同じくコライダー付き）．元のオブジェクトの出力（ファイル，出力先）は変更しない．
+
+出力ファイル名は「元のオブジェクトのファイル名（拡張子無し）_avatar_<ノートカードのアセットの UUID>」．
+同じオブジェクトの別のプリムに同じアセットのノートカードがある場合は，2つ目以降に _2, _3, ... を付ける．
+
+@param format     生成データフォーマット
+@param fname      元のオブジェクトのファイル名（xmlファイル名）
+@param useBrep    頂点の配置にBREPを使用するか
+@param command    JPEG2000（テクスチャ）の内部処理が失敗した場合の外部コマンド．
+@return 出力したアバターの数
+*/
+int  OARTool::generateAvatarData(int format, const char* fname, bool useBrep, char* command)
+{
+    if (avatarRequests.empty() || fname==NULL) {
+        avatarRequests.clear();
+        return 0;
+    }
+
+    std::string base_name = get_file_name(fname);
+    if (base_name.size()>4 && !strcasecmp(base_name.c_str() + base_name.size() - 4, ".xml")) base_name.erase(base_name.size() - 4);
+
+    int  outnum = 0;
+    std::map<std::string, int> asset_count;
+    for (size_t r=0; r<avatarRequests.size(); r++) {
+        const AvatarRequest& req = avatarRequests[r];
+        int dup_num = ++asset_count[req.asset];
+
+        AvatarAppearance appearance;
+        std::string why;
+        if (!appearance.readNotecard(req.notecard.c_str(), &why)) {
+            // 通常のノートカードは無言でスキップする
+            if (why=="not a Linden text version 2 notecard" || why=="the notecard is not an LLSD document" || why=="no visualparams" ||
+                why=="notecard has embedded items" || why=="file not found or read error") {
+                DEBUG_MODE PRINT_MESG("OARTool::generateAvatarData: notecard %s is not an appearance notecard (%s)\n", req.asset.c_str(), why.c_str());
+            }
+            else {
+                PRINT_MESG("OARTool::generateAvatarData: WARNING: invalid appearance notecard %s: %s (skip)\n", req.asset.c_str(), why.c_str());
+            }
+            continue;
+        }
+        if (!avatarTool.loadBase((const char*)pathAST.buf)) break;
+
+        std::vector<AvatarMeshData> meshes = avatarTool.GenerateAvatar(appearance, req.place, assetsFiles, useBrep);
+        if (meshes.empty()) continue;
+
+        //
+        ColladaXML*    dae  = NULL;
+        OBJData*       obj  = NULL;
+        FBXData*       fbx  = NULL;
+        GLTFData*      gltf = NULL;
+        BrepSolidList* stl  = NULL;
+        char* com = command;
+        bool  brep = useBrep;
+        if (format==JBXL_3D_FORMAT_DAE) {
+            dae = new ColladaXML();
+            dae->no_offset = noOffset;
+            dae->forUnity5 = forUnity5;
+            dae->forUnity  = forUnity;
+            dae->setBlankTexture(PRIM_OS_BLANK_TEXTURE);
+        }
+        else if (format==JBXL_3D_FORMAT_OBJ) {
+            obj = new OBJData();
+            obj->no_offset = noOffset;
+            obj->setEngine(engine);
+        }
+        else if (format==JBXL_3D_FORMAT_GLTF || format==JBXL_3D_FORMAT_GLB) {
+            gltf = new GLTFData();
+            gltf->no_offset = noOffset;
+            gltf->setEngine(engine);
+            gltf->glb_out = (format==JBXL_3D_FORMAT_GLB);
+        }
+        else if (format==JBXL_3D_FORMAT_FBX) {
+            fbx = new FBXData();
+            fbx->no_offset = noOffset;
+            fbx->setEngine(engine);
+        }
+        else if (format==JBXL_3D_FORMAT_STL_A || format==JBXL_3D_FORMAT_STL_B) {
+            brep = false;
+            com  = NULL;
+            stl  = new BrepSolidList();
+        }
+        (void)brep;
+        if (dae==NULL && obj==NULL && gltf==NULL && fbx==NULL && stl==NULL) {
+            for (size_t m=0; m<meshes.size(); m++) freeMeshObjectData(meshes[m].data);
+            break;
+        }
+
+        // アバターは Solid のオブジェクトなので，テクスチャは Solids に置く
+        Buffer tex_path = dup_Buffer(pathSLD);
+        cat_s2Buffer(OART_DEFAULT_TEX_DIR, &tex_path);
+        int count = 0;
+        for (size_t m=0; m<meshes.size(); m++) {
+            MeshObjectData* mesh = meshes[m].data;
+            if (isRequiredTexture(format)) {    // STLの場合は不必要
+                MeshFacetNode* facet = mesh->facet;
+                char* image_type = GetTextureExtension();
+                while (facet!=NULL) {
+                    if (facet->material_param.enable) {
+                        int ret = 0;
+                        if (meshes[m].bake) {
+                            // ベイクテクスチャは <UUID>_bake の名前で変換する（通常のテクスチャの変換結果と混ざらないようにする）
+                            std::string tex = facet->material_param.getTextureName();
+                            ret = ConvertTexture(tex.c_str(), OART_AVATAR_BAKE_SUFFIX, image_type, (char*)tex_path.buf, com, true);
+                            if (ret==OART_TEXCNVT_NORMAL) {
+                                tex = tex + "_" + OART_AVATAR_BAKE_SUFFIX;
+                                facet->material_param.setTextureName(tex.c_str());
+                            }
+                            else {
+                                ret = 0;        // 代替テクスチャにする．アルファの判定も代替テクスチャに合わせる
+                                facet->material_param.texture.setAlphaChannel(hasValidAlphaChannel(OART_TEXCNVT_ALT_TEXTURE, assetsFiles));
+                            }
+                        }
+                        else {
+                            ret = ConvertTexture(facet->material_param.getTextureName(), NULL, image_type, (char*)tex_path.buf, com);
+                            if (ret==OART_TEXCNVT_WRITE_ERR) ret = 1;     // 通常のオブジェクトと同じく，書き込みエラーは代替テクスチャにしない
+                        }
+                        if (ret<=0) {
+                            facet->material_param.setTextureName(OART_TEXCNVT_ALT_TEXTURE);    // 代替テクスチャ
+                            ConvertTexture(facet->material_param.getTextureName(), NULL, image_type, (char*)tex_path.buf, com);
+                        }
+                        ConvertTexture(facet->material_param.getBumpMapName(), NULL, image_type, (char*)tex_path.buf, com);
+                        facet->material_param.setFullName(image_type);
+                    }
+                    facet = facet->next;
+                }
+            }
+            if      (dae !=NULL) dae->addShell(mesh, true);         // collider（Solid）
+            else if (obj !=NULL) obj->addShell(mesh, true);
+            else if (gltf!=NULL) gltf->addShell(mesh, true);
+            else if (fbx !=NULL) fbx->addShell(mesh, true);
+            else if (stl !=NULL) stl->addShell(mesh);
+            freeMeshObjectData(mesh);
+            count++;
+        }
+        free_Buffer(&tex_path);
+
+        // 終了処理（generateSolidData() と同じ）．Solid（phantom_out=false）として出力する
+        void* solid = NULL;
+        if (dae!=NULL) {
+            dae->phantom_out = false;
+            if (count==1 && forUnity4) dae->addCenterObject();      // for Unity4.x
+            dae->closeSolid();
+            solid = (void*)dae;
+        }
+        else if (obj!=NULL) {
+            obj->phantom_out = false;
+            Vector<double> offset = obj->execAffineTrans();         // no_offset==true の場合，原点縮退
+            if (obj->affineTrans==NULL) obj->affineTrans = new AffineTrans<double>();
+            obj->affineTrans->setShift(offset);
+            obj->affineTrans->computeMatrix();
+            obj->closeSolid();
+            solid = (void*)obj;
+        }
+        else if (gltf!=NULL) {
+            gltf->phantom_out = false;
+            gltf->closeSolid();
+            solid = (void*)gltf;
+        }
+        else if (fbx!=NULL) {
+            fbx->phantom_out = false;
+            Vector<double> offset = fbx->execAffineTrans();         // no_offset==true の場合，原点縮退
+            if (fbx->affineTrans==NULL) fbx->affineTrans = new AffineTrans<double>();
+            fbx->affineTrans->setShift(offset);
+            fbx->closeSolid();
+            solid = (void*)fbx;
+        }
+        else if (stl!=NULL) {
+            stl->closeSolid();
+            solid = (void*)stl;
+        }
+        if (count==0) {
+            freeSolidData(format, solid);
+            continue;
+        }
+
+        std::string out_name = base_name + "_avatar_" + req.asset;
+        if (dup_num>1) {
+            char numstr[16];
+            snprintf(numstr, sizeof(numstr), "_%d", dup_num);
+            out_name += numstr;
+        }
+        out_name += ".xml";                 // 拡張子は outputSolidData() で変換される
+        PRINT_MESG("OARTool::generateAvatarData: output avatar %s\n", out_name.c_str());
+        outputSolidData(format, out_name.c_str(), solid);
+        freeSolidData(format, solid);
+        outnum++;
+    }
+
+    avatarRequests.clear();
+    return outnum;
+}
+
+
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // 
@@ -2299,16 +2543,524 @@ static bool  is_safe_command_arg(const char* str)
 }
 
 
+//
+// 画像キャッシュ（変換後のテクスチャ）の検査
+//   ベイクテクスチャの変換結果（キャッシュ）として使えるファイルか．0バイトや途中までのファイル，壊れたファイルを正常としない．
+//   PNG: 独自の構造の検査（is_valid_png_structure()）と libpng による読み込み（check_png_by_libpng()）．
+//   TGA: ヘッダ（画像の種類とビット数の組み合わせ，大きさ）と画素データ（非圧縮の大きさ，RLE の全てのパケット）を確認する．
+//
+#define  OART_TEXFILE_MAX_SIZE  ((size_t)256*1024*1024)     ///< 検査する画像ファイルの最大サイズ
+#define  OART_TEXFILE_MAX_DIM   32768                       ///< 検査する画像の幅・高さの最大値
+#define  OART_TEXFILE_MAX_RAW   ((uint64_t)1<<32)           ///< PNG の解凍後の画像データの最大サイズ
+
+
+// ファイル全体を読む（max バイトより大きい場合は失敗）．ファイルサイズは読んだバイト数で決める（long/unsigned long の大きさに依存しない）
+static bool  read_texture_file(const char* path, std::vector<unsigned char>& data, size_t max)
+{
+    data.clear();
+    if (path==NULL) return false;
+    FILE* fp = fopen(path, "rb");
+    if (fp==NULL) return false;
+    unsigned char buf[65536];
+    bool ok = true;
+    while (1) {
+        size_t n = fread(buf, 1, sizeof(buf), fp);
+        if (n>0) {
+            if (n>max - data.size()) { ok = false; break;}     // data.size() <= max
+            data.insert(data.end(), buf, buf + n);
+        }
+        if (n<sizeof(buf)) {
+            if (ferror(fp)) ok = false;
+            break;
+        }
+    }
+    fclose(fp);
+    if (!ok) data.clear();
+    return ok;
+}
+
+
+static uint32_t  be32u(const unsigned char* p)
+{
+    return ((uint32_t)p[0]<<24) | ((uint32_t)p[1]<<16) | ((uint32_t)p[2]<<8) | (uint32_t)p[3];
+}
+
+
+#ifdef ENABLE_PNG
+
+// libpng によるメモリ上の PNG の読み込み（is_valid_png_data() の第2段階）
+//
+// メモリの上限（E-03）
+// - 検査に不要な補助チャンク（tEXt，zTXt，iTXt，iCCP，sPLT 等．IHDR，PLTE，tRNS，IDAT，IEND 以外の全て）と未知のチャンクは，
+//   png_set_keep_unknown_chunks(PNG_HANDLE_CHUNK_NEVER, NULL, -1) で展開も保持もせずに読み飛ばす（CRC は libpng が確認する）．
+//   以前は zTXt 等を libpng が展開して保持するため，補助チャンク1個の上限（8MiB）を守っていても，個数に比例してメモリを使用した．
+// - libpng（と libpng が使う zlib）の確保する領域は，専用のメモリ確保関数で合計を OART_PNG_MAX_ALLOC 以下に制限する．
+//   上限を超える確保は失敗させる（libpng のエラーとなり，不正な画像として扱う）．
+//   必要量の見積り: libpng の構造体と zlib の解凍の状態（数十 KB）と，行の領域 2個（1行 最大 OART_TEXFILE_MAX_DIM x 8バイト + 1 = 256KiB 程度）．
+//   補助チャンクを読み飛ばす場合は 1MiB 程度で足りる．読み飛ばせない libpng（PNG_HANDLE_AS_UNKNOWN_SUPPORTED が無い）でも，
+//   補助チャンク1個の上限（OART_PNG_MAX_CHUNK）の展開の作業領域が確保できるように，余裕を持たせて 32MiB とする．
+// - 行の一時領域（row）は libpng の確保関数を使わずに確保し，状態の構造体（ヒープ）に置く．
+//
+// setjmp/longjmp（E-03）
+// - longjmp の後で参照する状態（行の一時領域，確保量等）は，setjmp() の前にヒープに確保した構造体に置く
+//   （setjmp() の後で値を変更した非 volatile の自動変数は，longjmp の後で不定となるため）．
+//   setjmp() の後で変更する自動変数は，longjmp の後では参照しない．
+// - setjmp() から longjmp() までの間（コールバックを含む）では，自明でないデストラクタを持つ C++ のオブジェクトを使わない．
+//
+#define  OART_PNG_MAX_CHUNK   ((size_t)8*1024*1024)        ///< 補助チャンク1個の展開の上限（png_set_chunk_malloc_max()）
+#define  OART_PNG_MAX_ALLOC   ((size_t)32*1024*1024)       ///< libpng が確保する領域の合計の上限
+
+static size_t  oart_png_max_alloc = OART_PNG_MAX_ALLOC;     // 確保の上限（単体試験で確保の失敗を試すために変数にしている）
+
+#ifndef PNG_USER_MEM_SUPPORTED
+  #error "libpng with PNG_USER_MEM_SUPPORTED is required (the memory limit of the PNG check)"
+#endif
+
+struct  OARTPngCheck
+{
+    const unsigned char* data;
+    size_t size;
+    size_t pos;
+    bool   warned;              // libpng の警告（警告も不正として扱う）
+    unsigned char* row;         // 行の一時領域（longjmp の後で解放する）
+    size_t mem_total;           // libpng が確保中の領域の合計
+    size_t mem_peak;            // mem_total の最大値（試験用）
+    bool   mem_over;            // 上限を超える確保を拒否した
+};
+
+// 確保した領域の先頭に置く大きさ（後に続く領域の境界を合わせる）
+union  OARTPngMemHead
+{
+    size_t      size;
+    long double align_ld;
+    void*       align_ptr;
+    long long   align_ll;
+};
+
+static png_voidp  oart_png_malloc(png_structp png, png_alloc_size_t size)
+{
+    OARTPngCheck* m = (OARTPngCheck*)png_get_mem_ptr(png);
+    if (m==NULL || size==0) return NULL;
+    if (m->mem_total > oart_png_max_alloc || (size_t)size > oart_png_max_alloc - m->mem_total) {
+        m->mem_over = true;
+        return NULL;
+    }
+    OARTPngMemHead* head = (OARTPngMemHead*)malloc(sizeof(OARTPngMemHead) + (size_t)size);
+    if (head==NULL) return NULL;
+    head->size = (size_t)size;
+    m->mem_total += (size_t)size;
+    if (m->mem_total > m->mem_peak) m->mem_peak = m->mem_total;
+    return (png_voidp)(head + 1);
+}
+
+static void  oart_png_free(png_structp png, png_voidp ptr)
+{
+    if (ptr==NULL) return;
+    OARTPngMemHead* head = (OARTPngMemHead*)ptr - 1;
+    OARTPngCheck* m = (OARTPngCheck*)png_get_mem_ptr(png);
+    if (m!=NULL && head->size <= m->mem_total) m->mem_total -= head->size;
+    free(head);
+}
+
+static void  oart_png_read(png_structp png, png_bytep out, png_size_t len)
+{
+    OARTPngCheck* m = (OARTPngCheck*)png_get_io_ptr(png);
+    if (m==NULL || len > m->size - m->pos) png_error(png, "read beyond the end of the data");
+    memcpy(out, m->data + m->pos, len);
+    m->pos += len;
+}
+
+static void  oart_png_error(png_structp png, png_const_charp msg)
+{
+    (void)msg;
+    png_longjmp(png, 1);
+}
+
+static void  oart_png_warning(png_structp png, png_const_charp msg)
+{
+    (void)msg;
+    OARTPngCheck* m = (OARTPngCheck*)png_get_error_ptr(png);
+    if (m!=NULL) m->warned = true;
+}
+
+
+/*
+libpng で PNG を最後まで読む（行単位．画像全体の領域は確保しない）．
+- libpng の致命的エラー（未知の必須チャンク，CRC，画像データの過不足等）と警告（benign error を含む）は全て不正とする．
+- 幅・高さの上限は OART_TEXFILE_MAX_DIM（png_set_user_limits()），補助チャンク1個の展開の上限は OART_PNG_MAX_CHUNK，
+  libpng が確保する領域の合計の上限は OART_PNG_MAX_ALLOC（上記）．
+- IHDR，PLTE，tRNS，IDAT，IEND 以外のチャンクは展開せずに読み飛ばす（上記．第1段階の is_valid_png_structure() で
+  全てのチャンクの長さと CRC，未知の必須チャンクは確認済み）．
+- 色の種類 3（パレット）は，全ての画素の色番号がパレットの個数未満であることを確認する．
+- png_read_end() で IDAT の後のチャンクまで読む．
+peak: NULL でなければ libpng が確保した領域の合計の最大値を返す（試験用）．
+*/
+static bool  check_png_by_libpng(const std::vector<unsigned char>& d, size_t* peak=NULL)
+{
+    if (peak!=NULL) *peak = 0;
+    if (d.empty()) return false;
+
+    // longjmp の後で参照する状態はヒープに置く（ポインタ m は setjmp() の後で変更しない）
+    OARTPngCheck* const m = (OARTPngCheck*)calloc(1, sizeof(OARTPngCheck));
+    if (m==NULL) return false;
+    m->data = &d[0];
+    m->size = d.size();
+
+    png_structp png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, (png_voidp)m, oart_png_error, oart_png_warning,
+                                               (png_voidp)m, oart_png_malloc, oart_png_free);
+    if (png==NULL) {
+        free(m);
+        return false;
+    }
+    png_infop info = png_create_info_struct(png);
+    png_infop einf = png_create_info_struct(png);
+    if (info==NULL || einf==NULL) {
+        png_destroy_read_struct(&png, info!=NULL ? &info : (png_infopp)NULL, einf!=NULL ? &einf : (png_infopp)NULL);
+        free(m);
+        return false;
+    }
+    // png, info, einf, m は setjmp() の後で変更しない
+    if (setjmp(png_jmpbuf(png))) {
+        png_destroy_read_struct(&png, &info, &einf);
+        if (peak!=NULL) *peak = m->mem_peak;
+        if (m->row!=NULL) free(m->row);
+        free(m);
+        return false;
+    }
+    png_set_read_fn(png, (png_voidp)m, oart_png_read);
+    png_set_user_limits(png, OART_TEXFILE_MAX_DIM, OART_TEXFILE_MAX_DIM);
+#ifdef PNG_SET_CHUNK_MALLOC_LIMIT_SUPPORTED
+    png_set_chunk_malloc_max(png, (png_alloc_size_t)OART_PNG_MAX_CHUNK);
+#endif
+#ifdef PNG_HANDLE_AS_UNKNOWN_SUPPORTED
+    // IHDR，PLTE，tRNS，IDAT，IEND 以外の既知のチャンクと未知のチャンクを読み飛ばす（未知の必須チャンクは libpng のエラー）
+    png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_NEVER, NULL, -1);
+#elif defined(PNG_SET_CHUNK_CACHE_LIMIT_SUPPORTED)
+    png_set_chunk_cache_max(png, 128);      // 保持する補助チャンクの個数の上限（合計の大きさは OART_PNG_MAX_ALLOC で制限する）
+#endif
+    png_read_info(png, info);
+
+    png_uint_32 w = 0, h = 0;
+    int depth = 0, ctype = 0, itl = 0;
+    png_get_IHDR(png, info, &w, &h, &depth, &ctype, &itl, NULL, NULL);
+    int npal = 0;
+    if (ctype==PNG_COLOR_TYPE_PALETTE) {
+        png_colorp pal = NULL;
+        if (!png_get_PLTE(png, info, &pal, &npal) || npal<=0) png_error(png, "no palette");
+    }
+    int passes = png_set_interlace_handling(png);
+    png_read_update_info(png, info);
+    png_size_t rowbytes = png_get_rowbytes(png, info);
+    if (rowbytes==0 || w==0 || h==0) png_error(png, "invalid row size");
+    m->row = (unsigned char*)calloc(rowbytes, 1);
+    if (m->row==NULL) png_error(png, "memory allocation error");
+
+    for (int p=0; p<passes; p++) {
+        for (png_uint_32 y=0; y<h; y++) {
+            png_read_row(png, (png_bytep)m->row, NULL);
+            if (ctype==PNG_COLOR_TYPE_PALETTE) {
+                // 色番号（depth ビット，上位ビットから詰められている）．インターレースの場合，まだ書かれていない画素は前の値（検査済み）か 0
+                for (png_uint_32 x=0; x<w; x++) {
+                    uint64_t bit = (uint64_t)x*(uint64_t)depth;
+                    int idx = (m->row[bit/8] >> (8 - depth - (int)(bit%8))) & ((1<<depth) - 1);
+                    if (idx>=npal) png_error(png, "palette index exceeds the number of the palette entries");
+                }
+            }
+        }
+    }
+    png_read_end(png, einf);
+
+    bool ok = !m->warned && !m->mem_over;
+    png_destroy_read_struct(&png, &info, &einf);
+    if (peak!=NULL) *peak = m->mem_peak;
+    free(m->row);
+    free(m);
+    return ok;
+}
+
+#endif  // ENABLE_PNG
+
+
+/*
+PNG の構造を検査する（第1段階．独自の検査）．
+- 署名，全てのチャンクの長さ・範囲・種類・CRC，最初のチャンクが IHDR（13バイト），最後のチャンクが IEND（0バイト）で，その後にデータが無い．
+- 未知の必須チャンク（種類の1文字目が大文字で，IHDR，PLTE，IDAT，IEND 以外）は不正とする．未知の補助チャンクは許可する．
+- IHDR の幅・高さ（1～OART_TEXFILE_MAX_DIM），ビット深度と色の種類の組み合わせ，圧縮・フィルタ・インターレースの方式．
+- PLTE（色の種類 3 では必須で，個数は 2^ビット深度 以下．0, 4 では不可．IDAT より前），IDAT は連続し，1個以上．
+- IDAT の zlib データを（一時領域だけで）解凍し，各行のフィルタの種類と，解凍後の大きさが画像の大きさと一致し，zlib データが完結していること．
+  zlib データの終わりの後の IDAT は，長さ 0 の場合だけ許可する．
+第2段階として，libpng で最後まで読み，色番号の範囲等を確認する（check_png_by_libpng()．ENABLE_PNG の場合）．
+*/
+static bool  is_valid_png_structure(const std::vector<unsigned char>& d)
+{
+    static const unsigned char sig[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    size_t n = d.size();
+    if (n<8 || memcmp(&d[0], sig, 8)!=0) return false;
+
+    // 行の大きさ（インターレースの場合はパス毎）
+    std::vector<uint64_t> rows, rowlen;     // パス毎の行数と 1行のバイト数（フィルタの1バイトを含む）
+    uint64_t expect = 0;
+    int  ctype = -1;
+    int  pdepth = 0;                        // ビット深度
+    bool ihdr = false, plte = false, idat = false, idat_end = false, iend = false, zend = false;
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    bool zinit = false, ok = true;
+    uint64_t got = 0;
+    size_t pass = 0;
+    uint64_t row = 0, off = 0;              // 現在のパス・行・行内の位置
+
+    size_t pos = 8;
+    while (ok && pos<n) {
+        if (n - pos < 12) { ok = false; break;}
+        uint32_t len = be32u(&d[pos]);
+        if (len>0x7fffffffu || (size_t)len > n - pos - 12) { ok = false; break;}
+        const unsigned char* type = &d[pos + 4];
+        const unsigned char* data = &d[pos + 8];
+        for (int k=0; k<4; k++) {
+            if (!((type[k]>='A' && type[k]<='Z') || (type[k]>='a' && type[k]<='z'))) ok = false;
+        }
+        if (!ok) break;
+        uLong crc = crc32(0L, Z_NULL, 0);
+        crc = crc32(crc, type, (uInt)len + 4);
+        if ((uint32_t)crc!=be32u(data + len)) { ok = false; break;}
+
+        bool is_idat = (memcmp(type, "IDAT", 4)==0);
+        if (idat && !is_idat) idat_end = true;
+        if (!ihdr) {
+            if (memcmp(type, "IHDR", 4)!=0 || len!=13) { ok = false; break;}
+            uint32_t w = be32u(data), h = be32u(data + 4);
+            int depth = data[8], cmp = data[10], flt = data[11], itl = data[12];
+            ctype = data[9];
+            pdepth = depth;
+            int ch = 0;
+            switch (ctype) {
+              case 0: ch = 1; ok = (depth==1 || depth==2 || depth==4 || depth==8 || depth==16); break;
+              case 2: ch = 3; ok = (depth==8 || depth==16); break;
+              case 3: ch = 1; ok = (depth==1 || depth==2 || depth==4 || depth==8); break;
+              case 4: ch = 2; ok = (depth==8 || depth==16); break;
+              case 6: ch = 4; ok = (depth==8 || depth==16); break;
+              default: ok = false; break;
+            }
+            if (!ok || w==0 || h==0 || w>OART_TEXFILE_MAX_DIM || h>OART_TEXFILE_MAX_DIM || cmp!=0 || flt!=0 || (itl!=0 && itl!=1)) { ok = false; break;}
+            uint64_t bits = (uint64_t)ch*(uint64_t)depth;
+            static const int sr[7] = {0, 0, 4, 0, 2, 0, 1}, sc[7] = {0, 4, 0, 2, 0, 1, 0};
+            static const int ir[7] = {8, 8, 8, 4, 4, 2, 2}, ic[7] = {8, 8, 4, 4, 2, 2, 1};
+            int np = (itl==0) ? 1 : 7;
+            for (int p=0; p<np; p++) {
+                uint64_t pw = w, ph = h;
+                if (itl!=0) {
+                    pw = (w>(uint32_t)sc[p]) ? ((uint64_t)w - sc[p] + ic[p] - 1)/ic[p] : 0;
+                    ph = (h>(uint32_t)sr[p]) ? ((uint64_t)h - sr[p] + ir[p] - 1)/ir[p] : 0;
+                }
+                if (pw==0 || ph==0) continue;
+                uint64_t rl = 1 + (pw*bits + 7)/8;
+                rows.push_back(ph);
+                rowlen.push_back(rl);
+                expect += ph*rl;                // w, h <= OART_TEXFILE_MAX_DIM なので桁あふれしない
+            }
+            if (expect==0 || expect>OART_TEXFILE_MAX_RAW) { ok = false; break;}
+            if (inflateInit(&zs)!=Z_OK) { ok = false; break;}
+            zinit = true;
+            ihdr = true;
+        }
+        else if (memcmp(type, "IHDR", 4)==0) { ok = false; break;}
+        else if (!(type[0] & 0x20) && memcmp(type, "PLTE", 4)!=0 && !is_idat && memcmp(type, "IEND", 4)!=0) { ok = false; break;}    // 未知の必須チャンク
+        else if (memcmp(type, "IEND", 4)==0) {
+            if (len!=0) ok = false;
+            iend = true;
+            pos += 12;
+            break;
+        }
+        else if (memcmp(type, "PLTE", 4)==0) {
+            if (plte || idat || ctype==0 || ctype==4 || len==0 || len%3!=0 || len>768) { ok = false; break;}
+            if (ctype==3 && len/3 > (1u<<pdepth)) { ok = false; break;}    // ビット深度に対して過大なパレット
+            plte = true;
+        }
+        else if (is_idat) {
+            if (idat_end || (ctype==3 && !plte)) { ok = false; break;}      // IDAT は連続すること
+            if (zend) {                                                     // zlib データの終わりの後の IDAT は，長さ 0 の場合だけ許可する
+                if (len!=0) { ok = false; break;}
+                pos += 12;
+                continue;
+            }
+            idat = true;
+            zs.next_in  = (Bytef*)data;
+            zs.avail_in = (uInt)len;
+            while (ok && zs.avail_in>0) {
+                unsigned char out[65536];
+                zs.next_out  = out;
+                zs.avail_out = sizeof(out);
+                int zr = inflate(&zs, Z_NO_FLUSH);
+                size_t produced = sizeof(out) - zs.avail_out;
+                if (zr!=Z_OK && zr!=Z_STREAM_END) { ok = false; break;}
+                if ((uint64_t)produced > expect - got) { ok = false; break;}    // 画像の大きさを超える
+                // 各行の先頭のフィルタの種類（0～4）
+                size_t q = 0;
+                while (q<produced) {
+                    if (off==0 && out[q]>4) { ok = false; break;}
+                    uint64_t step = rowlen[pass] - off;
+                    if (step>(uint64_t)(produced - q)) step = produced - q;
+                    q += (size_t)step;
+                    off += step;
+                    if (off==rowlen[pass]) {
+                        off = 0;
+                        if (++row==rows[pass]) { row = 0; pass++;}
+                        if (pass>=rows.size() && q<produced) { ok = false; break;}
+                    }
+                }
+                got += produced;
+                if (zr==Z_STREAM_END) {
+                    zend = true;
+                    if (zs.avail_in>0) ok = false;      // zlib データの後に余分なデータ
+                    break;
+                }
+                if (produced==0 && zr==Z_OK && zs.avail_in>0 && zs.avail_out>0) { ok = false; break;}   // 進まない
+            }
+        }
+        pos += 12 + (size_t)len;
+    }
+    if (zinit) inflateEnd(&zs);
+    return (ok && ihdr && idat && iend && zend && got==expect && pos==n);
+}
+
+
+/*
+PNG を検査する．独自の構造の検査（is_valid_png_structure()）の後，libpng で最後まで読む（check_png_by_libpng()）．
+*/
+static bool  is_valid_png_data(const std::vector<unsigned char>& d)
+{
+    if (!is_valid_png_structure(d)) return false;
+#ifdef ENABLE_PNG
+    if (!check_png_by_libpng(d)) return false;
+#endif
+    return true;
+}
+
+
+/*
+TGA の構造を検査する．カラーマップ無しの種類 2, 3（非圧縮），10, 11（RLE 圧縮），幅・高さ > 0．
+ビット数は，True Color（2, 10）が 16/24/32，Grayscale（3, 11）が 8/16（グレー＋アルファ．JunkBox_Lib の TGA 出力と同じ）．
+非圧縮は画素データの大きさ，RLE は全てのパケットの範囲と画素数を確認する．サイズの計算は uint64_t で行う．
+画素データの後のデータ（TGA 2.0 の拡張領域・フッタ等）は許可する．
+*/
+static bool  is_valid_tga_data(const std::vector<unsigned char>& d)
+{
+    size_t n = d.size();
+    if (n<18) return false;
+    unsigned int idlen = d[0];
+    unsigned int cmap  = d[1];
+    unsigned int kind  = d[2];
+    uint64_t xs = (uint64_t)d[12] | ((uint64_t)d[13]<<8);
+    uint64_t ys = (uint64_t)d[14] | ((uint64_t)d[15]<<8);
+    unsigned int bpp = d[16];
+    if (cmap!=0 || xs==0 || ys==0) return false;
+    if (kind==2 || kind==10) {              // True Color
+        if (bpp!=16 && bpp!=24 && bpp!=32) return false;
+    }
+    else if (kind==3 || kind==11) {         // Grayscale
+        if (bpp!=8 && bpp!=16) return false;
+    }
+    else return false;
+    size_t pos = 18 + (size_t)idlen;
+    if (pos>n) return false;
+    uint64_t pixels = xs*ys;                // <= 65535*65535
+    uint64_t pbytes = bpp/8;
+    uint64_t rest = (uint64_t)(n - pos);
+    if (kind==2 || kind==3) return (pixels*pbytes <= rest);     // 非圧縮
+
+    uint64_t cnt = 0;                       // RLE
+    while (cnt<pixels) {
+        if (pos>=n) return false;
+        unsigned int c = d[pos++];
+        uint64_t k = (uint64_t)(c & 0x7f) + 1;
+        if (k>pixels - cnt) return false;   // 画素数を超えるパケット
+        uint64_t need = (c & 0x80) ? pbytes : k*pbytes;
+        if (need>(uint64_t)(n - pos)) return false;
+        pos += (size_t)need;
+        cnt += k;
+    }
+    return true;
+}
+
+
+/*
+変換後の画像ファイル（format の PNG/TGA）が正しいか．ファイル全体（OART_TEXFILE_MAX_SIZE 以下）を読んで構造を検査する．
+*/
+static bool  is_valid_texture_file(const char* path, int format)
+{
+    std::vector<unsigned char> data;
+    if (!read_texture_file(path, data, OART_TEXFILE_MAX_SIZE)) return false;
+    if (format==JBXL_TEXTURE_TGA) return is_valid_tga_data(data);
+    return is_valid_png_data(data);
+}
+
+
+// 1バイト以上読める通常のファイルか（通常のテクスチャのキャッシュの検査．C-04, D-03）．
+// 0バイトのファイルと読めないファイルは false（キャッシュとして使わない）．
+static bool  is_nonempty_readable_file(const char* path)
+{
+    if (path==NULL) return false;
+    FILE* fp = fopen(path, "rb");
+    if (fp==NULL) return false;
+    int c = fgetc(fp);
+    bool ok = (c!=EOF);
+    fclose(fp);
+    return ok;
+}
+
+
+// パスの状態（D-03）．JunkBox_Lib の file_exist() は fopen() の成否なので，パスの存在の確認には使わない．
+#define  OART_PATH_NONE     0       // 存在しない（ENOENT, ENOTDIR）
+#define  OART_PATH_FILE     1       // 通常のファイル
+#define  OART_PATH_OTHER    2       // ディレクトリ等の通常のファイルでないもの（リンク先の無いシンボリックリンクを含む）
+#define  OART_PATH_ERROR   -1       // 調べられない（権限が無い等）
+
+static int  texture_path_state(const char* path)
+{
+    if (path==NULL) return OART_PATH_ERROR;
+    struct stat st;
+    errno = 0;
+    if (stat(path, &st)==0) {
+        return ((st.st_mode & S_IFMT)==S_IFREG) ? OART_PATH_FILE : OART_PATH_OTHER;
+    }
+    int err = errno;
+    if (err==ENOENT || err==ENOTDIR) {
+#ifndef WIN32
+        struct stat ls;
+        if (lstat(path, &ls)==0) return OART_PATH_OTHER;   // リンク先の無いシンボリックリンク
+#endif
+        return OART_PATH_NONE;
+    }
+    return OART_PATH_ERROR;
+}
+
+
+// ファイルを削除する（D-03）．unlink() が成功した場合と，失敗の理由が ENOENT（存在しない）の場合だけ true．
+// 権限が無い，ディレクトリ，共有違反（Windows では EACCES）等の失敗は false．
+static bool  remove_texture_file(const char* path)
+{
+    if (path==NULL) return false;
+    errno = 0;
+    if (unlink(path)==0) return true;
+    int err = errno;        // unlink() の直後に保存する
+    errno = err;            // 呼び出し側でメッセージに使えるように戻す
+    return (err==ENOENT);
+}
+
+
 /**
-int  OARTool::ConvertTexture(const char* texture, const char* add_name, const char* ext_name, const char* dist, const char* comformat)
+int  OARTool::ConvertTexture(const char* texture, const char* add_name, const char* ext_name, const char* dist, const char* comformat, bool bake)
 
 @param texture    コンバート元データのUUID．
 @param add_name   コンバート先ファイル名の追加文字列．
 @param ext_name   コンバート先ファイル名の拡張子． "." 付き
 @param dist       コンバート先のパス．
 @param comformat  内部処理が失敗した場合の外部処理コマンド．NULL の場合はデフォルトを使用する．
+@param bake       アバターのベイクテクスチャ．5成分の JPEG 2000（RGBA + モーフマスク）の先頭の 4成分を RGBA として変換する．
+                  通常のテクスチャと同じファイルにならないように，add_name を指定すること．
 */
-int  OARTool::ConvertTexture(const char* texture, const char* add_name, const char* ext_name, const char* dist, const char* comformat)
+int  OARTool::ConvertTexture(const char* texture, const char* add_name, const char* ext_name, const char* dist, const char* comformat, bool bake)
 {
     if (texture==NULL) return OART_TEXCNVT_UNKNOWN;
 
@@ -2322,6 +3074,7 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
 
     int ret = OART_TEXCNVT_UNKNOWN;
     bool converted = false;
+    bool external  = false;             // 外部コマンドで変換した
 
     cat_s2Buffer(texture, &outpath);
     /**/
@@ -2337,11 +3090,78 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
     // outpath はファイル操作にも使用するので，エスケープしない．
     // 外部コマンドでは "%s" として引用符で囲まれるので，空白や ; はそのままで良い（is_safe_command_arg() 参照）．
 
+    // 画像キャッシュの検査．
+    // ベイクテクスチャ: 存在するだけでは正常な変換結果としない（構造を検査し，不正なファイルは削除して変換し直す）．
+    // 通常のテクスチャ: 0バイトのファイルと読めないファイルだけを不正とする（従来の正常なキャッシュの扱いは変えない）．
+    // 通常のファイルでないもの（ディレクトリ，リンク先の無いシンボリックリンク等）も削除を試みる．
+    // 削除できない場合と，パスを調べられない場合（stat() が ENOENT, ENOTDIR 以外で失敗）は，変換の失敗とする．
+    bool use_cache = false;             // 検査に合格したキャッシュを使う（削除した後に stat() し直して判定しない）
+    int pstate = texture_path_state((char*)outpath.buf);
+    if (pstate==OART_PATH_FILE) {
+        bool invalid = bake ? !is_valid_texture_file((char*)outpath.buf, textureFormat) : !is_nonempty_readable_file((char*)outpath.buf);
+        use_cache = !invalid;
+        if (invalid) {
+            if (bake) PRINT_MESG("OARTool::ConvertTexture: WARNING: invalid baked texture file %s is removed.\n", (char*)outpath.buf);
+            else      PRINT_MESG("OARTool::ConvertTexture: WARNING: empty or unreadable texture file %s is removed.\n", (char*)outpath.buf);
+            if (!remove_texture_file((char*)outpath.buf)) {
+                PRINT_MESG("OARTool::ConvertTexture: ERROR: failed to remove the invalid texture file %s (%s).\n", (char*)outpath.buf, strerror(errno));
+                free_Buffer(&outpath);
+                return OART_TEXCNVT_CNVT_ERR;
+            }
+        }
+    }
+    else if (pstate==OART_PATH_OTHER) {
+        // 通常のファイルでない（ディレクトリ，リンク先の無いシンボリックリンク等）．削除できれば変換し直す
+        PRINT_MESG("OARTool::ConvertTexture: WARNING: %s is not a regular file. it will be removed.\n", (char*)outpath.buf);
+        if (!remove_texture_file((char*)outpath.buf)) {
+            PRINT_MESG("OARTool::ConvertTexture: ERROR: failed to remove %s (%s).\n", (char*)outpath.buf, strerror(errno));
+            free_Buffer(&outpath);
+            return OART_TEXCNVT_CNVT_ERR;
+        }
+    }
+    else if (pstate==OART_PATH_ERROR) {
+        PRINT_MESG("OARTool::ConvertTexture: ERROR: cannot check the texture file %s (%s).\n", (char*)outpath.buf, strerror(errno));
+        free_Buffer(&outpath);
+        return OART_TEXCNVT_CNVT_ERR;
+    }
+
+    // 変換結果は同じディレクトリの一時ファイル（<名前>.tmp.<拡張子>）に出力し，検査してから outpath に名前を変える
+    // （コピー・内部変換・外部コマンドの途中までの出力や不正な出力を outpath に残さない．ベイクテクスチャは D-03，通常のテクスチャは E-04）．
+    // 一時ファイルは拡張子を残す（外部コマンドは出力ファイルの拡張子で形式を決める）．
+    // 一時ファイルの作成・削除・名前の変更の失敗の結果．ベイクテクスチャは従来通り WRITE_ERR．
+    // 通常のテクスチャは CNVT_ERR とする（呼び出し側は WRITE_ERR では代替テクスチャにしない．e4c6adb では通常のテクスチャの変換が
+    // WRITE_ERR で終わることは無かったので（内部変換の書き込みエラーは外部コマンドで変換し直す），呼び出し側の扱いを変えないため．E-04）
+    const int fserr = bake ? OART_TEXCNVT_WRITE_ERR : OART_TEXCNVT_CNVT_ERR;
+    Buffer workpath = dup_Buffer(outpath);
+    if (ext_name!=NULL) {
+        int elen = (int)strlen(ext_name) + (ext_name[0]=='.' ? 0 : 1);
+        if (workpath.buf!=NULL && workpath.vldsz>=elen) {
+            Buffer ext = make_Buffer_bystr((char*)workpath.buf + workpath.vldsz - elen);
+            workpath.buf[workpath.vldsz - elen] = '\0';
+            workpath.vldsz -= elen;
+            cat_s2Buffer(".tmp", &workpath);
+            cat_Buffer(&ext, &workpath);
+            free_Buffer(&ext);
+        }
+    }
+    else cat_s2Buffer(".tmp", &workpath);
+    if (workpath.buf==NULL) {
+        free_Buffer(&outpath);
+        return fserr;
+    }
+    char* wpath = (char*)workpath.buf;      // 変換の出力先（一時ファイル）
+
     // 下記 if文をコメントアウトすると上書き可（ただし凄く遅い）
-    if (file_exist((char*)outpath.buf)) {
+    if (use_cache) {                    // 正常なキャッシュ（不正なものは上で削除した）
         ret = OART_TEXCNVT_NORMAL;
     }
     else {
+        if (texture_path_state(wpath)!=OART_PATH_NONE && !remove_texture_file(wpath)) {     // 以前の一時ファイル（削除できなければ変換しない）
+            PRINT_MESG("OARTool::ConvertTexture: ERROR: failed to remove the temporary file %s (%s).\n", wpath, strerror(errno));
+            free_Buffer(&workpath);
+            free_Buffer(&outpath);
+            return fserr;
+        }
         //
         char* path = get_resource_path((char*)texture, assetsFiles);
         char* extn = get_file_extension(path);
@@ -2354,7 +3174,7 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
             // 同じ形式のファイル -> コピー
             if (!strcasecmp(extn, check_ext)) {
                 int flsz = file_size(path);
-                int cpsz = copy_file(path, (char*)outpath.buf);
+                int cpsz = copy_file(path, wpath);
                 if (flsz==cpsz) {
                     DEBUG_MODE PRINT_MESG("OARTool::ConvertTexture: copy from %s to %s\n", path, (char*)outpath.buf);
                     ret = OART_TEXCNVT_NORMAL;
@@ -2391,11 +3211,28 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                     MSGraph<uByte> vp = JPEG2KImage2MSGraph<uByte>(jpg);
                     DEBUG_MODE PRINT_MESG("OARTool::ConvertTexture: texture = %s [size = (%4d,%4d,%2d), mode = %d]\n", texture, jpg.ws, jpg.hs, jpg.col, jpg.cmode);
                     //
-                    if (vp.zs>0) {
+                    // アバターのベイクテクスチャの 5成分（RGBA + モーフマスク）は PNG/TGA にできないので，先頭の4成分（RGBA）だけを使う．
+                    // MSGraph の成分は面ごとに連続しているので，zs を減らすだけで良い．ベイクテクスチャ以外と 6成分以上は従来通り．
+                    if (bake && vp.zs==5) {
+                        vp.zs = 4;
+                        vp.color = GRAPH_COLOR_RGBA;
+                    }
+                    bool bake_reject = false;
+                    if (bake && vp.zs>5) {
+                        // 6成分以上のベイクテクスチャは解釈できないので変換しない（外部コマンドも使わない）
+                        PRINT_MESG("OARTool::ConvertTexture: WARNING: baked texture %s has %d components. it is not converted.\n", texture, vp.zs);
+                        bake_reject = true;
+                        converted = true;           // 外部コマンドで変換し直さない
+                        ret = OART_TEXCNVT_INVD_ERR;
+                    }
+                    if (bake_reject) {
+                        // 何もしない
+                    }
+                    else if (vp.zs>0) {
                         if (textureFormat==JBXL_TEXTURE_TGA) {
                             //TGAImage tga = MSGraph2TGAImage(vp, true);
                             TGAImage tga = MSGraph2TGAImage(vp, false);
-                            int err = writeTGAFile((char*)outpath.buf, &tga);
+                            int err = writeTGAFile(wpath, &tga);
                             if (!err) {
                                 converted = true;
                                 ret = OART_TEXCNVT_NORMAL;
@@ -2408,7 +3245,7 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                         }
                         else {
                             PNGImage png = MSGraph2PNGImage(vp);
-                            int err = writePNGFile((char*)outpath.buf, &png);
+                            int err = writePNGFile(wpath, &png);
                             if (!err) {
                                 converted = true;
                                 ret = OART_TEXCNVT_NORMAL;
@@ -2439,20 +3276,26 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                 }
                 //
                 // Retry convert using external command
-                if (!converted && (!is_safe_command_arg(path) || !is_safe_command_arg((char*)outpath.buf))) {
+                if (!converted && (!is_safe_command_arg(path) || !is_safe_command_arg(wpath))) {
                     PRINT_MESG("OARTool::ConvertTexture: ERROR: file name includes unsafe character. external command is not executed. [%s]\n", path);
                     ret = OART_TEXCNVT_CNVT_ERR;
                 }
+                // 内部変換が途中まで書いた出力（一時ファイル）を消す．消せない場合は，外部コマンドの出力と区別できないので変換の失敗とする（E-04）
+                else if (!converted && texture_path_state(wpath)!=OART_PATH_NONE && !remove_texture_file(wpath)) {
+                    PRINT_MESG("OARTool::ConvertTexture: ERROR: failed to remove the incomplete file %s (%s). external command is not executed.\n", wpath, strerror(errno));
+                    ret = fserr;
+                }
                 else if (!converted) {
                     PRINT_MESG("OARTool::ConvertTexture: RETRY: convert %s to %s\n", path, (char*)outpath.buf);
+                    external = true;
                     //
                     char command[LMESG];
                     memset(command, 0, LMESG);
                     if (comformat!=NULL) {
-                        snprintf(command, LMESG-1, comformat, path, (char*)outpath.buf);
+                        snprintf(command, LMESG-1, comformat, path, wpath);
                     }
                     else {
-                        snprintf(command, LMESG-1, OART_JP2_DECOMP_COM, path, (char*)outpath.buf);
+                        snprintf(command, LMESG-1, OART_JP2_DECOMP_COM, path, wpath);
                     }
                     //
                     int err = 0;
@@ -2467,9 +3310,20 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                         BOOL created = CreateProcessA(NULL, (LPSTR)command, NULL, NULL, FALSE, CREATE_NO_WINDOW ,NULL, NULL, &sinfo, &pinfo);
                         if (created) {
                             CloseHandle(pinfo.hThread);
-                            DWORD ret = WaitForSingleObject(pinfo.hProcess, INFINITE);
+                            DWORD wret = WaitForSingleObject(pinfo.hProcess, INFINITE);
+                            DWORD code = 1;
+                            if (wret!=WAIT_OBJECT_0) {
+                                err = 1;
+                            }
+                            else if (!GetExitCodeProcess(pinfo.hProcess, &code)) {     // 終了コードを確認する（E-04）
+                                PRINT_MESG("OARTool::ConvertTexture: ERROR: GetExitCodeProcess error (%lu).\n", GetLastError());
+                                err = 1;
+                            }
+                            else if (code!=0) {
+                                err = (int)code;
+                                if (err==0) err = 1;
+                            }
                             CloseHandle(pinfo.hProcess);
-                            if (ret!=WAIT_OBJECT_0) err = 1;
                         }
                         else {
                             DEBUG_MODE PRINT_MESG("OARTool::ConvertTexture: ERROR: CreateProcess error (%lu).\n", GetLastError());
@@ -2477,20 +3331,34 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
                         }
                     #else
                         DEBUG_MODE PRINT_MESG("OARTool::ConvertTexture: convert command: %s\n", command);
+                        // system() の失敗（-1），シグナルによる終了，0 以外の終了コードを失敗とする（E-04）
                         int rslt = system(command);
-                        err = WEXITSTATUS(rslt);
+                        if (rslt==-1) {
+                            PRINT_MESG("OARTool::ConvertTexture: ERROR: cannot execute the external command (%s).\n", strerror(errno));
+                            err = 1;
+                        }
+                        else if (WIFSIGNALED(rslt)) {
+                            PRINT_MESG("OARTool::ConvertTexture: ERROR: the external command is terminated by signal %d.\n", WTERMSIG(rslt));
+                            err = 1;
+                        }
+                        else if (!WIFEXITED(rslt)) {
+                            err = 1;
+                        }
+                        else {
+                            err = WEXITSTATUS(rslt);
+                        }
                     #endif
+                    // 外部コマンドが成功を返し，出力が通常のファイルとして存在する場合だけ，検査に進む（SUCCESS は検査と確定の後に表示する）
                     if (err!=0) {
                         PRINT_MESG("OARTool::ConvertTexture: ERROR: texture %s convert error (%d).\n", texture, err);
                         ret = OART_TEXCNVT_CNVT_ERR;
                     }
                     else {
-                        if (file_exist((char*)outpath.buf)) {
-                            PRINT_MESG("OARTool::ConvertTexture: SUCCESS: texture %s is converted.\n", texture);
+                        if (texture_path_state(wpath)==OART_PATH_FILE) {
                             ret = OART_TEXCNVT_NORMAL;
                         }
                         else {
-                            PRINT_MESG("OARTool::ConvertTexture: ERROR: texture %s convert error.\n", texture);
+                            PRINT_MESG("OARTool::ConvertTexture: ERROR: texture %s convert error (no output file).\n", texture);
                             ret = OART_TEXCNVT_CNVT_ERR;
                         }
                     }
@@ -2500,6 +3368,39 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
             else {
                 PRINT_MESG("OARTool::ConvertTexture: ERROR: unsupported file %s found!", path);
                 ret = OART_TEXCNVT_INVD_ERR;
+            }
+            //
+            // 一時ファイルを検査して確定する．変換に失敗した場合と，出力が正しくない場合は，一時ファイルを消して outpath には何も出力しない．
+            // ベイクテクスチャ，外部コマンドの出力: 画像ファイルとして検査する（D-03, D-04）．
+            // 通常のテクスチャのコピー・内部変換の出力: 従来通り 0バイト（又は読めない）でないことだけを確認する．
+            {
+                bool valid = false;
+                if (ret==OART_TEXCNVT_NORMAL) {
+                    if (bake || external) {
+                        valid = is_valid_texture_file(wpath, textureFormat);
+                        if (!valid) {
+                            if (bake) PRINT_MESG("OARTool::ConvertTexture: ERROR: converted baked texture %s is invalid.\n", texture);
+                            else      PRINT_MESG("OARTool::ConvertTexture: ERROR: texture %s converted by the external command is invalid.\n", texture);
+                        }
+                    }
+                    else {
+                        valid = is_nonempty_readable_file(wpath);
+                        if (!valid) PRINT_MESG("OARTool::ConvertTexture: ERROR: converted texture %s is empty.\n", texture);
+                    }
+                    if (!valid) ret = OART_TEXCNVT_CNVT_ERR;
+                }
+                if (valid && rename(wpath, (char*)outpath.buf)!=0) {
+                    PRINT_MESG("OARTool::ConvertTexture: ERROR: failed to rename %s to %s (%s).\n", wpath, (char*)outpath.buf, strerror(errno));
+                    valid = false;
+                    ret = fserr;
+                }
+                if (valid) {
+                    if (external) PRINT_MESG("OARTool::ConvertTexture: SUCCESS: texture %s is converted.\n", texture);
+                }
+                else if (texture_path_state(wpath)!=OART_PATH_NONE && !remove_texture_file(wpath)) {
+                    // 残った一時ファイルは outpath の名前ではないので，キャッシュとしては使われない（次回の変換の前に削除する．削除できなければ変換しない）
+                    PRINT_MESG("OARTool::ConvertTexture: WARNING: failed to remove the temporary file %s (%s).\n", wpath, strerror(errno));
+                }
             }
         }
         // Lost
@@ -2514,6 +3415,7 @@ int  OARTool::ConvertTexture(const char* texture, const char* add_name, const ch
             }
         }
     }
+    free_Buffer(&workpath);
     free_Buffer(&outpath);
 
     return ret;

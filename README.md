@@ -90,7 +90,7 @@
          [-s start_no.] [-e end_no.]
          [-x shift_of_x_direction] [-y shift_of_y_direction] [-z shift_of_z_direction]
          [--oar OAR_file]
-         [--dae | --obj | --gltf | --glb | --stl] [--unity | --ue] [--dg | --nooffset] [--joint]
+         [--dae | --obj | --gltf | --glb | --stl] [--unity | --ue] [--dg | --nooffset] [--joint] [--noavatar]
          [-d] [-v] [-h | --help]
  
    -i : specify OAR directory. default is ./
@@ -98,7 +98,7 @@
    -f : specify object xml file. only specified file is converted.
    -a : specify adding assets directories that separated by ':'. default is /usr/local/share/oarconv/assets/:./assets/
    -t : specify Terrain texture scale. default is 7.000000
-   -c : specify external convert command from jp2 to other image. default is "/usr/local/bin/j2k_to_image -i "%s" -o "%s" >/dev/null 2>&1"
+   -c : specify external convert command from jp2 to other image. default is "opj_decompress -i "%s" -o "%s"  -allow-partial >/dev/null 2>&1"
    -s : specify start number of xml file. default is 0.
    -e : specify end number of xml file. count from zero. default is -1 (minus number means infinity).
    -x : specify shift of x direction of all objects. default is 0.0
@@ -117,6 +117,9 @@
    --png : use PNG file as texture. (default)
    --nooffset : same for --dg
    --joint : Process Joints
+   --noavatar : do not export avatars. by default, static non-mesh (system) avatars are generated from the appearance notecards in the objects
+                (shape algorithm ported from the Second Life Viewer). each avatar is output as a separate solid object.
+                the avatar data (avatar_lad.xml etc.) are read from character/ in the assets directories.
    -d : debug mode. display debug information.
    -v : display version information.
    -h : display this help messages.

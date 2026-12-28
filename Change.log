@@ -7,6 +7,25 @@
     output Linden trees with alphaMode MASK (alphaCutoff 0.5) in glTF/GLB. billboard trees and grass remain BLEND (needs GLTFData::tree_alpha_mask of JunkBox_Lib)
     free the output data of an object when no shape of it is generated (memory leak)
     fix a memory leak and a division by zero in the STL output with degenerate triangles (needs BREPLib/MathLib of JunkBox_Lib)
+    add static non-mesh (system) avatars generated from the appearance notecards (osAgentSaveAppearance) in the objects (shape algorithm ported from llappearance, llcharacter and llvoavatar.cpp etc. of the SL viewer, LGPL 2.1)
+    avatars are exported by default. disable them with the --noavatar option or the "Do not export avatars" checkbox of OARConvWin. the avatar data files of the SL viewer are not included; they are read from character/ in the assets directories
+    an avatar is placed at the prim that has the notecard (T pose, yaw only), with its attachments, and is output as a separate solid object. rigged mesh attachments are deformed to the skeleton of the avatar
+    the baked textures of the avatars (five-component JPEG 2000) are converted with their first four components (RGBA) as <UUID>_bake. other textures are not changed
+    the skin data of rigged mesh attachments are checked strictly (binary LLSD, finite values, no embedded NUL, no trailing data) and decompressed with a size limit of 16 MiB (needs gz_decode_data_limit() of JunkBox_Lib). invalid attachments are skipped with a warning
+    cached baked textures are checked (PNG/TGA structure) and are written through a temporary file. invalid caches that cannot be removed are treated as conversion errors
+    empty texture files and the output of failed texture conversions are not kept, so that they are not used as caches in the next conversion
+    the skin data are read only from the top-level map of the LLSD (keys of nested maps are ignored). this also avoids an endless loop with nested same-name keys
+    the PNG check of the cached baked textures uses libpng, and rejects unknown critical chunks, out-of-range palette indices and palettes larger than the bit depth. TGA files with unusual pixel depths are rejected
+    the existence of texture files is checked with stat(). unreadable caches, dangling links and other non-regular files are removed before conversion; a failed removal is reported with the error and treated as a conversion error
+    the output of the external JPEG 2000 converter is checked as an image file
+    fix the OpenJPEG version macro of the Makefiles (OPENJPEG_VER). the external converter for OpenJPEG 2.x on Linux is now opj_decompress (searched in PATH) instead of j2k_to_image
+    the geometry of meshes (TriangleList, Position, Normal, TexCoord0, Weights, PositionDomain, TexCoord0Domain) is read only from the direct keys of each submesh map. this avoids an endless loop with nested same-name keys
+    the integer elements of bind_shape_matrix are accepted (as the SL viewer does)
+    the PNG check limits the memory used by libpng and ignores ancillary chunks (text, ICC profile etc.)
+    all converted textures are written through a temporary file. the exit status of the external converter is checked, and its output is used only when it is a valid image
+    fix the correspondence of the submesh data of meshes. each submesh (face) uses only its own TriangleList, Position, Normal, TexCoord0, Weights and domains; a face without TriangleList or Position has no polygon but keeps its face number (material). when only some faces lack Normal/TexCoord0/Weights, default values are used for those faces
+    the face numbers of meshes follow the SL viewer: every element of the top-level array of a LOD (including NoGeometry submeshes) uses a face number (material). a NoGeometry submesh has no polygon. the TexCoord0Domain of each face is used, and a face without a valid TexCoord0Domain uses the default domain (0,0)-(1,1)
+    face normals are used for meshes without Normal (such meshes were not exported). a zero-length binary in the LLSD of meshes is a valid empty value (needs llsd_tool of JunkBox_Lib). objects without geometry are not exported in glTF/GLB (needs GLTFDataTool of JunkBox_Lib)
 
 1.9.1
     fix Unity Editor extensions (SelectOARShader.cs etc.)

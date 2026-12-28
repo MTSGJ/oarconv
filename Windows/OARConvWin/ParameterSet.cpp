@@ -25,6 +25,7 @@ void  CParameterSet::init(void)
 	noOffset      = FALSE;
 	procJoints    = TRUE;
 	lindenTree    = FALSE;
+	noAvatar      = FALSE;      // 既定はアバターを出力する
 
 	outputEngine  = JBXL_3D_ENGINE_UNITY;
 	outputFormat  = JBXL_3D_FORMAT_GLB;
@@ -61,6 +62,7 @@ void  CParameterSet::readConfigFile(void)
 	noOffset      = get_bool_param_tList (lt, "noOffset", noOffset);
 	procJoints    = get_bool_param_tList (lt, "procJoints", procJoints);
 	lindenTree    = get_bool_param_tList (lt, "lindenTree", lindenTree);
+	noAvatar      = get_bool_param_tList (lt, "noAvatar", noAvatar);       // 試験版の systemAvatar キーは使わない（キーが無い場合は出力する）
 
 	outputEngine  = get_int_param_tList  (lt, "outputEngine", outputEngine);
     outputFormat  = get_int_param_tList  (lt, "outputFormat", outputFormat);
@@ -151,6 +153,8 @@ void  CParameterSet::saveConfigFile(void)
 	else               fprintf(fp, "procJoints %s\n", "FALSE");
 	if (lindenTree)    fprintf(fp, "lindenTree %s\n", "TRUE");
 	else               fprintf(fp, "lindenTree %s\n", "FALSE");
+	if (noAvatar)      fprintf(fp, "noAvatar %s\n", "TRUE");
+	else               fprintf(fp, "noAvatar %s\n", "FALSE");
 	if (debugMode)     fprintf(fp, "debugMode %s\n", "TRUE");
 	else               fprintf(fp, "debugMode %s\n", "FALSE");
 	//

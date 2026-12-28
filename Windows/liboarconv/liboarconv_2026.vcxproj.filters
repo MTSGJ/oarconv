@@ -39,6 +39,12 @@
     <ClCompile Include="..\..\LindenTree.cpp">
       <Filter>ソースファイル</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\AvatarTool.cpp">
+      <Filter>ソースファイル</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\LindenAvatar.cpp">
+      <Filter>ソースファイル</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\GeneralTool.h">
@@ -69,6 +75,12 @@
       <Filter>ヘッダファイル</Filter>
     </ClInclude>
     <ClInclude Include="..\..\LindenTree.h">
+      <Filter>ヘッダファイル</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\AvatarTool.h">
+      <Filter>ヘッダファイル</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\LindenAvatar.h">
       <Filter>ヘッダファイル</Filter>
     </ClInclude>
     <ClInclude Include="..\..\LogDocTool.h">

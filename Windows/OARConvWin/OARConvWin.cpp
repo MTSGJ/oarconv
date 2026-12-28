@@ -232,6 +232,7 @@ BOOL  COARConvWinApp::InitInstance()
     oarTool.SetNoOffset(appParam.noOffset);
     oarTool.SetProcJoints(appParam.procJoints);
     oarTool.SetLindenTree(appParam.lindenTree ? true : false);
+    oarTool.SetSystemAvatar(appParam.noAvatar ? false : true);    // noAvatar（GUI のチェック）が FALSE ならアバターを出力する
     //
     updateMenuBar();
     updateStatusBar(_T(""), _T(""));
@@ -431,6 +432,7 @@ void  COARConvWinApp::OnOutFormatDialog()
     oarTool.SetNoOffset(appParam.noOffset);
     oarTool.SetProcJoints(appParam.procJoints);
     oarTool.SetLindenTree(appParam.lindenTree ? true : false);
+    oarTool.SetSystemAvatar(appParam.noAvatar ? false : true);    // noAvatar（GUI のチェック）が FALSE ならアバターを出力する
     appParam.saveConfigFile();
 
     if (hasData) updateStatusBar(getOARFolder(), getOutFolder());  // appParam.outFolder
@@ -744,6 +746,7 @@ void  COARConvWinApp::setupParameters(CString path, CString file, CString oarf)
     oarTool.SetNoOffset(appParam.noOffset);
     oarTool.SetProcJoints(appParam.procJoints);
     oarTool.SetLindenTree(appParam.lindenTree ? true : false);
+    oarTool.SetSystemAvatar(appParam.noAvatar ? false : true);    // noAvatar（GUI のチェック）が FALSE ならアバターを出力する
     oarTool.SetPathInfo(oardir, outdir, (char*)assetsFolder.buf);
     ::free(oardir);
     ::free(outdir);
@@ -1100,6 +1103,7 @@ void  COARConvWinApp::updateStatusBar(CString oar_path, CString out_path)
     else                                                    prefix = _T(" NONE | ");
 
     if (appParam.lindenTree) prefix += _T("LTREE | ");
+    if (appParam.noAvatar) prefix += _T("NOAVATAR | ");
 
     if (appParam.outputEngine == JBXL_3D_ENGINE_UNITY)   prefix += _T("UNITY | ");
     else if (appParam.outputEngine == JBXL_3D_ENGINE_UE) prefix += _T("UE | ");

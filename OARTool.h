@@ -21,6 +21,7 @@
 #include "MeshMaker.h"
 #include "GeneralTool.h"
 #include "TreeTool.h"
+#include "AvatarTool.h"
 #include "TerrainTool.h"
 #include "LogDocTool.h"
 
@@ -33,10 +34,12 @@ namespace  jbxl {
 #ifdef WIN32
   #define  OART_JP2_DECOMP_COM      "opj_decompress.exe -i \"%s\" -o \"%s\" -allow-partial"
 #else
+  // Linux 等: コマンドは絶対パスで指定せず，system()（/bin/sh）が実行環境の PATH に従って検索する（E-05）．
+  // OpenJPEG 2.x は opj_decompress，1.x は j2k_to_image（OPENJPEG_VER で選択する．別のコマンドに自動的に切り替えない）．
   #if OPENJPEG_VER >= JP2K_VER_20
-    #define  OART_JP2_DECOMP_COM    "/usr/local/bin/opj_decompress -i \"%s\" -o \"%s\"  -allow-partial >/dev/null 2>&1"
+    #define  OART_JP2_DECOMP_COM    "opj_decompress -i \"%s\" -o \"%s\"  -allow-partial >/dev/null 2>&1"
   #else
-    #define  OART_JP2_DECOMP_COM    "/usr/local/bin/j2k_to_image -i \"%s\" -o \"%s\" >/dev/null 2>&1"
+    #define  OART_JP2_DECOMP_COM    "j2k_to_image -i \"%s\" -o \"%s\" >/dev/null 2>&1"
   #endif
 #endif
 #define  OART_JP2_REPAIR_EXTN       ".repair_temp.jp2"
@@ -107,6 +110,15 @@ private:
 
     TerrainTool* terrain;       // pointer to TerrainTool
     TreeTool treeTool;
+    AvatarTool avatarTool;
+
+    // 非メッシュアバター（--noavatar で無効）の生成要求．generateSolidData() で集め，generateAvatarData() で処理する．
+    struct AvatarRequest {
+        std::string      notecard;      // 外見ノートカードのパス
+        std::string      asset;         // ノートカードのアセットの UUID（出力ファイル名に使う）
+        AvatarPlacement  place;         // ノートカードを持つプリムの位置等
+    };
+    std::vector<AvatarRequest> avatarRequests;
 
 public:
     int    terrainNum;
@@ -144,6 +156,7 @@ private:
     bool   noOffset;        // UE用 縮退
     bool   procJoints;
     bool   lindenTree;      // リンデンツリー（ビューアーと同じ形状の木）を生成する
+    bool   systemAvatar;    // 外見ノートカードから非メッシュアバターを出力する（既定は true．CLI の --noavatar，GUI の「アバターを出力しない」で false）
 
 public:
     void   SetPathInfo(const char* oardir, const char* outdir, const char* astdir);
@@ -158,6 +171,7 @@ public:
     void   SetNoOffset(bool b){ noOffset = b; }
     void   SetProcJoints(bool b){ procJoints = b; }
     void   SetLindenTree(bool b){ lindenTree = b; }
+    void   SetSystemAvatar(bool b){ systemAvatar = b; }
     void   SetOutPath(char* path) { set_outpath(path);}
 
     int    GetEngine(void) { return engine;}
@@ -167,6 +181,7 @@ public:
     bool   GetNoOffset(void) { return noOffset;}
     bool   GetProcJoints(void) { return procJoints;}
     bool   GetLindenTree(void) { return lindenTree;}
+    bool   GetSystemAvatar(void) { return systemAvatar;}
     tList* GetObjectsList(void) { return objectsFiles;}
     char*  GetOutPath(void) { return get_outpath(); }   // not free
 
@@ -183,9 +198,10 @@ public:
     void*  generateSolidData(int format, const char* fname, int num=1, bool useBrep=false, char* command=NULL);
     void   outputSolidData(int format, const char* fname, void* solid);
     void   freeSolidData(int format, void* solid);
+    int    generateAvatarData(int format, const char* fname, bool useBrep=false, char* command=NULL);
 
     bool   isRequiredTexture(int format) { return (format!=JBXL_3D_FORMAT_STL_A && format!=JBXL_3D_FORMAT_STL_B);} 
-    int    ConvertTexture(const char* texture, const char* addname, const char* exename, const char* path=NULL, const char* command=NULL);
+    int    ConvertTexture(const char* texture, const char* addname, const char* exename, const char* path=NULL, const char* command=NULL, bool bake=false);
     PrimBaseShape  getAbstractObject(const char* fname);
 
     // Terrain

@@ -58,12 +58,12 @@ endif
 
 SUBJ = oarconv mktree
 
-OBJS = oarconv_help.o OARTool.o TerrainTool.o TreeTool.o LindenTree.o MeshMaker.o GeneralTool.o PrimMesher.o PrimShape.o SculptMesher.o TerrainMesher.o
+OBJS = oarconv_help.o OARTool.o TerrainTool.o TreeTool.o LindenTree.o AvatarTool.o LindenAvatar.o MeshMaker.o GeneralTool.o PrimMesher.o PrimShape.o SculptMesher.o TerrainMesher.o
 
 all: $(SUBJ)
 
 #
-OARTool.h: LogDocTool.h OARGlobal.h
+OARTool.h: LogDocTool.h OARGlobal.h AvatarTool.h
 	$(TH) OARTool.h
 
 TerrainTool.h: LogDocTool.h OARGlobal.h
@@ -80,6 +80,9 @@ SculptMesher.h: LogDocTool.h
 
 TreeTool.h: LindenTree.h
 	$(TH) TreeTool.h
+
+AvatarTool.h: LindenAvatar.h MeshMaker.h PrimShape.h
+	$(TH) AvatarTool.h
 
 TerrainMesher.h: LogDocTool.h
 	$(TH) TerrainMesher.h
@@ -122,7 +125,8 @@ HLIB = -L$(LIB_MSH_DIR) -lmesh
 
 CFLAGS = -fPIC -DHAVE_CONFIG_H -I.. -I/usr/local/include -I$(OPJINC) -I$(TOPDIR) -I$(LIB_BSC_DIR) -I$(LIB_BSP_DIR) -I$(LIB_MTP_DIR) -I$(LIB_GRP_DIR) -I$(LIB_GRF_DIR) -I$(LIB_EXP_DIR) -I$(LIB_EXT_DIR) -I$(LIB_BRP_DIR) -I$(LIB_MSH_DIR) $(DEBUG)
 
-CFLAGS += -DENABLE_OPENJPEG -DOPENJPEG_VERSION=$(OPENJPEG_VERSION) -DHAVE_OPENJPEG_H -DENABLE_PNG
+# C/C++ のマクロ名は OPENJPEG_VER（JunkBox_Lib の Jpeg2KTool.h，OARTool.h，Windows の vcxproj と同じ）．make の変数名は従来通り OPENJPEG_VERSION
+CFLAGS += -DENABLE_OPENJPEG -DOPENJPEG_VER=$(OPENJPEG_VERSION) -DHAVE_OPENJPEG_H -DENABLE_PNG
 
 #
 #

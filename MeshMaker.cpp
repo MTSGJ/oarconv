@@ -3,6 +3,7 @@
 
 #include <new>
 #include <climits>
+#include <cmath>
 
 using namespace jbxl;
 
@@ -11,7 +12,7 @@ using namespace jbxl;
 //
 
 /**
-MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tList* resourceList, bool useBrep, SkinJointData** skin_joint)
+MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tList* resourceList, bool useBrep, SkinJointData** skin_joint, MeshVertexDeformer* deformer)
 
 PrimBaseShapeデータから メッシュデータを生成する．@n
 PrimBaseShapeデータは jbxl::CreatePrimBaseShapesFromXML() または PrimBaseShape::GenerateParam() で生成する．
@@ -19,12 +20,15 @@ PrimBaseShapeデータは jbxl::CreatePrimBaseShapesFromXML() または PrimBase
 @param baseShape     PrimBaseShape データ
 @param resourceList  key部にリソース名，val部に assetリソースのパスを格納したリスト．Sculpted Image, llmeshデータの検索用．
 @param useBrep       BREPを使用して頂点を配置する．速度は若干遅くなるが，頂点数（データ量）は減る．
+@param deformer      スキン（リグ）付きメッシュの頂点を変形する場合に指定する（非メッシュアバターの装着物）．通常は NULL．
+                     変形した場合，メッシュデータのアフィン変換は deformer が指定したものになる（プリムの位置，回転，スケールは使わない）．
+                     deformer が DEFORM_FAILED を返した場合は NULL を返す（未変形のメッシュを出力しない）．
 @return  MeshObjectData  メッシュデータ
 @retval  skin_joint  Jointデータへのポインタ．
 
 @sa OpenSim/Region/Physics/Meshing/Meshmerizer.cs
 */
-MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tList* resourceList, bool useBrep, SkinJointData** skin_joint)
+MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tList* resourceList, bool useBrep, SkinJointData** skin_joint, MeshVertexDeformer* deformer)
 {
     PrimMeshParam param;
     param.GetParamFromBaseShape(baseShape);
@@ -34,6 +38,7 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
     int tri_num   = 0;
     int facet_num = 0;
     bool avatar   = false;      // メッシュアバター（またはその構成メッシュ）
+    AffineTrans<double>* deformed_affine = NULL;    // deformer で頂点を変形した場合の出力時のアフィン変換
 
     DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: start.\n");
     DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: Mesh Type is 0x%02x\n", param.sculptType);
@@ -50,10 +55,36 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
         DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: tridata from TriPolygonDataFromLLMeshFile()\n");
         // メッシュアバターの判定のため，Joint データを要求されていない（Process Joints OFF）場合も
         // スキン情報を読み込む．判定は Process Joints の ON/OFF に依らない．
+        // deformer がスキン情報を指定する場合（検査済みのスキン情報）は，メッシュファイルのスキン情報を読まない．
         SkinJointData* joint = NULL;
-        tridata = TriPolygonDataFromLLMeshFile(path, &facet_num, &tri_num, &joint);
+        bool own_skin = (deformer!=NULL && deformer->getSkin(&joint));     // joint の所有権は deformer
+        tridata = TriPolygonDataFromLLMeshFile(path, &facet_num, &tri_num, own_skin ? NULL : &joint);
         avatar  = isMeshAvatarSkin(joint);
-        if (skin_joint!=NULL) {
+        if (deformer!=NULL && tridata!=NULL) {
+            AffineTrans<double> affine;
+            int dfrm = deformer->deform(tridata, tri_num, joint, affine);
+            if (dfrm==MeshVertexDeformer::DEFORM_DONE) {
+                deformed_affine = newAffineTrans(affine);      // 複製（行列も複製する）
+            }
+            affine.free();
+            if (dfrm==MeshVertexDeformer::DEFORM_FAILED || (dfrm==MeshVertexDeformer::DEFORM_DONE && deformed_affine==NULL)) {
+                // 変形の対象だが変形できなかったメッシュは，未変形のメッシュとして出力せずに破棄する
+                PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: WARNING: failed to deform the rigged mesh %s (skip)\n", (char*)param.sculptTexture.buf);
+                freeTriPolygonData(tridata, tri_num);
+                if (deformed_affine!=NULL) freeAffineTrans(deformed_affine);
+                if (joint!=NULL && !own_skin) {
+                    joint->free();
+                    delete joint;
+                }
+                if (skin_joint!=NULL) *skin_joint = NULL;
+                param.free();
+                return NULL;
+            }
+        }
+        if (own_skin) {
+            if (skin_joint!=NULL) *skin_joint = NULL;       // deformer のスキン情報は渡さない
+        }
+        else if (skin_joint!=NULL) {
             *skin_joint = joint;
         }
         else if (joint!=NULL) {
@@ -100,7 +131,13 @@ MeshObjectData*  jbxl::MeshObjectDataFromPrimShape(PrimBaseShape baseShape, tLis
 
     DEBUG_MODE PRINT_MESG("JBXL::MeshObjectDataFromPrimShape: Try to new MeshObjectData()\n");
     MeshObjectData* data = new MeshObjectData((char*)param.objectName.buf);
-    data->setAffineTrans(param.affineTrans);
+    if (deformed_affine!=NULL) {
+        data->setAffineTrans(*deformed_affine);
+        freeAffineTrans(deformed_affine);
+    }
+    else {
+        data->setAffineTrans(param.affineTrans);
+    }
 
     // ポリゴンデータの追加とTextureデータの設定
     if (tridata!=NULL) {            // for TriPolygonData
@@ -627,14 +664,217 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
     tXML* skin = GetLLsdXMLFromLLMesh(mesh, sz, "skin");
     if (skin==NULL) return NULL;
 
+    SkinJointData* skin_joint = SkinJointDataFromSkinXML(skin);
+    del_all_xml(&skin);
+    return skin_joint;
+}
+
+
+/**
+tXML*  jbxl::GetLLsdSkinRootMap(tXML* skin)
+
+XML形式に変換したスキン情報（llmeshの "skin" ブロック．llsd_bin_parse() の結果）のルートの map（<llsd><map> または <map>）を返す．
+
+@param skin スキン情報の XML（アンカーノードでも良い）．
+@return ルートの map のノード．無い場合は NULL．
+*/
+tXML*  jbxl::GetLLsdSkinRootMap(tXML* skin)
+{
+    if (skin==NULL) return NULL;
+    tXML* node = skin;
+    for (int i=0; i<3 && node!=NULL; i++) {
+        if (node->ldat.id==XML_NAME_NODE && node->ldat.key.buf!=NULL) {
+            if (!strcmp((const char*)node->ldat.key.buf, "map")) return node;
+            if (strcmp((const char*)node->ldat.key.buf, "llsd")) return NULL;
+        }
+        else if (node->ldat.id!=XML_ANCHOR_NODE) {
+            return NULL;
+        }
+        // アンカーまたは <llsd> の最初の子（ネームノード）
+        tXML* child = node->next;
+        while (child!=NULL && child->ldat.id!=XML_NAME_NODE) child = child->ysis;
+        node = child;
+    }
+    return NULL;
+}
+
+
+/**
+tXML*  jbxl::GetLLsdMapValue(tXML* map, const char* key)
+
+LLSD の map（XML）の直下の子だけを調べ，<key> の内容が key と完全に一致する最初の要素の次の要素（値）を返す．@n
+下の階層の map は検索しない（汎用の XML 検索 get_xml_node_list_bystr() 等を用いない）．
+
+@param map  LLSD の map のノード．
+@param key  キー．
+@return 値の要素のノード．無い場合は NULL．
+*/
+tXML*  jbxl::GetLLsdMapValue(tXML* map, const char* key)
+{
+    if (map==NULL || key==NULL || map->ldat.id!=XML_NAME_NODE || map->ldat.key.buf==NULL || strcmp((const char*)map->ldat.key.buf, "map")) return NULL;
+
+    tXML* kn = map->next;
+    while (kn!=NULL) {
+        if (kn->ldat.id!=XML_NAME_NODE) { kn = kn->ysis; continue;}
+        // 値（次のネームノード）
+        tXML* vn = kn->ysis;
+        while (vn!=NULL && vn->ldat.id!=XML_NAME_NODE) vn = vn->ysis;
+        if (vn==NULL) break;
+        if (kn->ldat.key.buf!=NULL && !strcmp((const char*)kn->ldat.key.buf, "key")) {
+            // <key> の内容（内容ノード 1個）
+            tXML* cn = kn->next;
+            if (cn!=NULL && cn->ysis==NULL && cn->ldat.id==XML_CONTENT_NODE && cn->ldat.key.buf!=NULL && !strcmp((const char*)cn->ldat.key.buf, key)) {
+                return vn;
+            }
+        }
+        kn = vn->ysis;
+    }
+    return NULL;
+}
+
+
+// node の子で，名前が name の最初のネームノード（node の名前が pname でない場合は NULL）
+static tXML*  _first_child_named(tXML* node, const char* pname, const char* name)
+{
+    if (node==NULL || node->ldat.id!=XML_NAME_NODE || node->ldat.key.buf==NULL || strcmp((const char*)node->ldat.key.buf, pname)) return NULL;
+    for (tXML* nd=node->next; nd!=NULL; nd=nd->ysis) {
+        if (nd->ldat.id==XML_NAME_NODE && nd->ldat.key.buf!=NULL && !strcmp((const char*)nd->ldat.key.buf, name)) return nd;
+    }
+    return NULL;
+}
+
+
+// LOD ブロックの XML（llsd_bin_parse() の結果．アンカー → <llsd> → <array>）のトップレベルの array．無い場合は NULL（E-01）
+// ビューアーの LLVolume::unpackVolumeFacesInternal() と同じく，LOD ブロックはサブメッシュ（面）毎の map の array とする．
+static tXML*  _get_llmesh_lod_array(tXML* xml)
+{
+    tXML* node = xml;
+    for (int i=0; i<3 && node!=NULL; i++) {
+        if (node->ldat.id==XML_NAME_NODE && node->ldat.key.buf!=NULL) {
+            if (!strcmp((const char*)node->ldat.key.buf, "array")) return node;
+            if (strcmp((const char*)node->ldat.key.buf, "llsd")) return NULL;
+        }
+        else if (node->ldat.id!=XML_ANCHOR_NODE) {
+            return NULL;
+        }
+        // アンカーまたは <llsd> の最初の子（ネームノード）
+        tXML* child = node->next;
+        while (child!=NULL && child->ldat.id!=XML_NAME_NODE) child = child->ysis;
+        node = child;
+    }
+    return NULL;
+}
+
+
+// LOD ブロックのトップレベルの array の要素（F-01）．
+// ビューアー（LLVolume::unpackVolumeFacesInternal()）と同じく，トップレベルの array の全ての要素を面とし，
+// 要素の順番を面の番号（TriPolygonData の polygonNum，材質の番号）にする（第31回．以前は NoGeometry の分を詰めていた）．
+static bool  _is_llmesh_face_element(tXML* sub)
+{
+    return (sub!=NULL && sub->ldat.id==XML_NAME_NODE);
+}
+
+
+// 面の要素が形状のデータを持ち得る map かどうか（F-01）．
+// map でない要素と，NoGeometry を持つ map（値は問わない．ビューアーと同じ）は形状を持たない（面の番号は使う）．
+static bool  _is_llmesh_geometry_map(tXML* sub)
+{
+    if (sub==NULL || sub->ldat.id!=XML_NAME_NODE || sub->ldat.key.buf==NULL || strcmp((const char*)sub->ldat.key.buf, "map")) return false;
+    if (jbxl::GetLLsdMapValue(sub, "NoGeometry")!=NULL) return false;
+    return true;
+}
+
+
+// LOD ブロックのトップレベルの array の要素のうち，NoGeometry を持つ map の数（正当な形状の無い面．警告の対象にしない）
+static int  _count_llmesh_nogeometry(tXML* xml)
+{
+    int num = 0;
+    tXML* array = _get_llmesh_lod_array(xml);
+    if (array==NULL) return 0;
+    for (tXML* sub=array->next; sub!=NULL; sub=sub->ysis) {
+        if (!_is_llmesh_face_element(sub) || _is_llmesh_geometry_map(sub)) continue;
+        if (sub->ldat.key.buf!=NULL && !strcmp((const char*)sub->ldat.key.buf, "map")) num++;     // NoGeometry を持つ map
+    }
+    return num;
+}
+
+
+/*
+LOD ブロックのトップレベルの array の各面の map の直下（subkey を指定した場合は，その下の map の直下）だけを調べ，
+key（と subkey）の値が vtype の要素であるものを，面の順にリストにして返す（E-01）．
+リストの要素は面（トップレベルの array の要素）毎に 1つ（F-01）．値の要素が無い（又は型が違う）面，
+NoGeometry の面，map でない要素の altp は NULL にする．
+これにより，各キーのリストの n番目の要素は，全て同じ面（同じ map）のデータになる．
+以前は値の無いサブメッシュを飛ばしていたため，値の無い位置がキーによって違うと，別のサブメッシュのデータが同じ面に対応付けられていた．
+- child==NULL: リストの altp は値の要素の最初の子（get_xml_content_list_bystr(xml, "<map><key>key</key><binary>") の結果と同じ）．
+- child!=NULL: リストの altp は値の要素の子で，名前が child の最初のノード
+              （get_xml_node_list_bystr(xml, "<map><key>key</key><map><key>subkey</key><array><real>") の結果と同じ）．
+以前はツリー全体を汎用の XML 検索で探していたため，サブメッシュの map の下の階層にある同名のキーも使用し，検索が終了しない場合もあった．
+リストは del_tList() で解放する（altp は xml のノードを指す）．どの面にも値が無い場合（面が無い場合を含む）は NULL．
+*/
+static tList*  _get_llmesh_submesh_list(tXML* xml, const char* key, const char* subkey, const char* vtype, const char* child)
+{
+    tXML* array = _get_llmesh_lod_array(xml);
+    if (array==NULL || key==NULL || vtype==NULL) return NULL;
+
+    tList* lp = NULL;
+    tList* lt = NULL;
+    int found = 0;
+    for (tXML* sub=array->next; sub!=NULL; sub=sub->ysis) {
+        if (!_is_llmesh_face_element(sub)) continue;
+        tXML* node = NULL;
+        if (_is_llmesh_geometry_map(sub)) {
+            tXML* val = jbxl::GetLLsdMapValue(sub, key);
+            if (subkey!=NULL) val = jbxl::GetLLsdMapValue(val, subkey);     // val が map でない場合は NULL
+            if (val!=NULL && val->ldat.id==XML_NAME_NODE && val->ldat.key.buf!=NULL && !strcmp((const char*)val->ldat.key.buf, vtype)) {
+                if (child==NULL) node = val->next;
+                else             node = _first_child_named(val, vtype, child);
+            }
+        }
+        // 値が無い面も要素を作る（altp は NULL）
+        tList* lm = new_tList_node();
+        if (lm==NULL) {
+            if (lp!=NULL) del_tList(&lp);
+            return NULL;
+        }
+        lm->altp = node;
+        if (node!=NULL) found++;
+        if (lp==NULL) lp = lm;
+        else          insert_tList(lt, lm);
+        lt = lm;
+    }
+    if (found==0 && lp!=NULL) del_tList(&lp);   // どの面にも値が無い（以前と同じく NULL を返す）
+    return lp;
+}
+
+
+/**
+SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
+
+XML形式に変換したスキン情報（llmeshの "skin" ブロック）から joint情報を読み出す．@n
+SkinJointDataFromLLMesh() の処理のうち，XML からの読み出しの部分．skin は解放しない．@n
+ルートの map の直下の joint_names，pelvis_offset，bind_shape_matrix，inverse_bind_matrix，alt_inverse_bind_matrix だけを読む
+（ビューアーの LLMeshSkinInfo::fromLLSD() と同じ）．下の階層の map にある同名のキーは使用しない．@n
+以前は汎用の XML 検索（get_xml_node_list_bystr()）でツリー全体から探していたが，下の階層に同名のキーがあると
+検索が終了しない場合があった（JunkBox_Lib の _find_match_xml_endlist_rcsv()）．各値の読み方は以前と同じ．
+
+@param skin スキン情報の XML．
+
+@return  生成した SkinJointData へのポインタ．joint_names が無い場合は NULL．
+*/
+SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
+{
+    tXML* map = GetLLsdSkinRootMap(skin);
+    if (map==NULL) return NULL;
+
     SkinJointData* skin_joint = NULL;
     int joint_num = 0;
 
-    // joint number and names
-    tList* jointnm = get_xml_node_list_bystr(skin, "<map><key>joint_names</key><array><string>");
+    // joint number and names（以前の "<map><key>joint_names</key><array><string>" の最初の <string> から）
+    tXML* jointnm = _first_child_named(GetLLsdMapValue(map, "joint_names"), "array", "string");
     if (jointnm!=NULL) {
         // Joint数を数える
-        tList* pp = jointnm->altp;
+        tXML* pp = jointnm;
         while (pp!=NULL) {
             if (pp->next!=NULL) joint_num++;
             pp = pp->ysis;
@@ -642,13 +882,11 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
 
         skin_joint = new SkinJointData(joint_num);
         if (skin_joint==NULL) {
-            del_tList(&jointnm);
-            del_all_xml(&skin);
             return NULL;
         }
 
         joint_num = 0;
-        pp = jointnm->altp;
+        pp = jointnm;
         while (pp!=NULL) {
             if (pp->next!=NULL) {
                 char* ptr = (char*)malloc(pp->next->ldat.key.vldsz + 1);
@@ -661,25 +899,34 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
             pp = pp->ysis;
         }
     }
-    del_tList(&jointnm);
     if (skin_joint==NULL) {
-        del_all_xml(&skin);
         return NULL;
     }
 
-    // pelvis_offset
-    tList* poffset = get_xml_content_list_bystr(skin, "<map><key>pelvis_offset</key><real>");
-    if (poffset!=NULL && poffset->altp!=NULL) {
-        skin_joint->pelvis_offset = atof((char*)poffset->altp->ldat.key.buf);
+    // pelvis_offset（<real> の内容）
+    tXML* poffset = GetLLsdMapValue(map, "pelvis_offset");
+    if (poffset!=NULL && poffset->ldat.key.buf!=NULL && !strcmp((const char*)poffset->ldat.key.buf, "real")) {
+        tXML* cn = poffset->next;
+        while (cn!=NULL && cn->ldat.id!=XML_CONTENT_NODE) cn = cn->ysis;
+        if (cn!=NULL && cn->ldat.key.buf!=NULL) {
+            skin_joint->pelvis_offset = atof((char*)cn->ldat.key.buf);
+        }
     }   
-    del_tList(&poffset);
 
     // bind_shape_matrix  4x4 matrix
-    tList* bshape = get_xml_node_list_bystr(skin, "<map><key>bind_shape_matrix</key><array><real>");
+    // array の先頭の要素から順に 16個を読む（real と integer の両方．ビューアーの LLMeshSkinInfo::fromLLSD() と同じく
+    // 要素の位置で行列の位置を決める）．以前は最初の <real> から読んでいたため，先頭に integer があると要素の位置がずれていた（E-02）．
+    // 内容の無い要素（正当な行列には無い）は以前と同じく数えない．17個目以降は使用しない．
+    tXML* bsarray = GetLLsdMapValue(map, "bind_shape_matrix");
+    tXML* bshape  = NULL;
+    if (bsarray!=NULL && bsarray->ldat.id==XML_NAME_NODE && bsarray->ldat.key.buf!=NULL && !strcmp((const char*)bsarray->ldat.key.buf, "array")) {
+        bshape = bsarray->next;
+        while (bshape!=NULL && bshape->ldat.id!=XML_NAME_NODE) bshape = bshape->ysis;
+    }
     if (bshape!=NULL) {
         int idx = 0;
-        tList* pp = bshape->altp;
-        while (pp!=NULL) {
+        tXML* pp = bshape;
+        while (pp!=NULL && idx<16) {
             if (pp->next!=NULL) {
                 int i = idx%4 + 1;
                 int j = idx/4 + 1;
@@ -690,13 +937,12 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
         }
         skin_joint->bind_shape.computeComponents();
     }
-    del_tList(&bshape);
 
-    // inverse_bind_matrix
+    // inverse_bind_matrix（以前と同じく最初の <array> から）
     int joint_idx = 0;
-    tList* invbind = get_xml_node_list_bystr(skin, "<map><key>inverse_bind_matrix</key><array><array>");
+    tXML* invbind = _first_child_named(GetLLsdMapValue(map, "inverse_bind_matrix"), "array", "array");
     if (invbind!=NULL && skin_joint->inverse_bind!=NULL) {
-        tList* joint = invbind->altp;
+        tXML* joint = invbind;
         while (joint!=NULL && joint_idx<skin_joint->num_joints) {   // joint_names より多い行列は無視する
             if (joint->next!=NULL) {
                 int idx = 0;
@@ -716,13 +962,12 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
             joint = joint->ysis;
         }
     }
-    del_tList(&invbind);
 
-    // alt_inverse_bind_matrix
+    // alt_inverse_bind_matrix（以前と同じく最初の <array> から）
     joint_idx = 0;
-    invbind = get_xml_node_list_bystr(skin, "<map><key>alt_inverse_bind_matrix</key><array><array>");
+    invbind = _first_child_named(GetLLsdMapValue(map, "alt_inverse_bind_matrix"), "array", "array");
     if (invbind!=NULL && skin_joint->alt_inverse_bind!=NULL) {
-        tList* joint = invbind->altp;
+        tXML* joint = invbind;
         while (joint!=NULL && joint_idx<skin_joint->num_joints) {   // joint_names より多い行列は無視する
             if (joint->next!=NULL) {
                 int idx = 0;
@@ -746,7 +991,6 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
             joint = joint->ysis;
         }
     }
-    del_tList(&invbind);
 
     // Scale, Rotation を無視
     for (int jnt=0; jnt<joint_idx; jnt++) {
@@ -772,8 +1016,6 @@ SkinJointData*  jbxl::SkinJointDataFromLLMesh(uByte* mesh, int sz)
         printf("=============================\n");
     }
 */
-    del_all_xml(&skin);
-
     return skin_joint; 
 }
 
@@ -805,8 +1047,9 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
     //DEBUG_MODE print_xml(stderr, xml, XML_INDENT_FORMAT);
 
     // インデックス，座標データ
-    tList* lpindex = get_xml_content_list_bystr(xml, "<map><key>TriangleList</key><binary>");
-    tList* lppostn = get_xml_content_list_bystr(xml, "<map><key>Position</key><binary>");
+    // 各サブメッシュの map の直下だけを参照する（E-01．以前は get_xml_content_list_bystr(xml, "<map><key>TriangleList</key><binary>") 等）
+    tList* lpindex = _get_llmesh_submesh_list(xml, "TriangleList", NULL, "binary", NULL);
+    tList* lppostn = _get_llmesh_submesh_list(xml, "Position", NULL, "binary", NULL);
     if (lpindex==NULL || lppostn==NULL) {
         if (lpindex!=NULL) del_tList(&lpindex);
         if (lppostn!=NULL) del_tList(&lppostn);
@@ -817,40 +1060,52 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
     }
     //
     int index_num = 0;     // インデックス数
-    int facet_idx = 0;     // インデックスデータ中のFACET数
-    int facet_pos = 0;     // 座標データ中のFACET数．通常は facet_idx に一致する
+    int facet_idx = 0;     // 面（FACET）の数（形状の無い面を含む）
+    int facet_pos = 0;     // 同上．リストは面毎に 1要素なので facet_idx に一致する（F-01）
+    int facet_bad = 0;     // TriangleList 又は Position が無い面の数
 
     DEBUG_MODE PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: check mesh file.\n");
-    // データ数のカウント
+    // データ数のカウント（F-01: 各リストの n番目の要素は同じ面のデータ．TriangleList と Position の両方がある面だけを数える）
     // TriangleList (Vertex Indices)  16bit符号なし頂点インデックス. 3個（6Byte）毎に 1ポリゴン．
+    // Position  16 ビットの符号なしの位置情報 (LLSD バイト配列，位置ごとに 6Byte)
     tList* lpidx = lpindex;
-    while (lpidx!=NULL) {
-        if (lpidx->altp!=NULL) {
-            facet_idx++;
+    tList* lppos = lppostn;
+    while (lpidx!=NULL || lppos!=NULL) {
+        if (lpidx!=NULL) facet_idx++;
+        if (lppos!=NULL) facet_pos++;
+        if (lpidx!=NULL && lppos!=NULL && lpidx->altp!=NULL && lppos->altp!=NULL) {
             Buffer dec = decode_base64_Buffer(lpidx->altp->ldat.key);
             index_num += dec.vldsz/2;  // 2Byte / index
             free_Buffer(&dec);
         }
-        lpidx = lpidx->next;
-    }
-    // Position  16 ビットの符号なしの位置情報 (LLSD バイト配列，位置ごとに 6Byte)
-    tList* lppos = lppostn;
-    while (lppos!=NULL) {
-        if (lppos->altp!=NULL) {
-            facet_pos++;
-        }
-        lppos = lppos->next;
+        else facet_bad++;
+        if (lpidx!=NULL) lpidx = lpidx->next;
+        if (lppos!=NULL) lppos = lppos->next;
     }
 
-    if (facet_idx != facet_pos) {
+    if (facet_idx != facet_pos) {      // 起きない（面の数え方は同じ）
         PRINT_MESG("WARNING: TriPolygonDataFromLLMesh: missmatch facet number! (%d != %d)\n", facet_idx, facet_pos);
     }
-    int facet_num = Min(facet_idx, facet_pos);  // FACET総数．通常は一致する．
+    int facet_nogeom = _count_llmesh_nogeometry(xml);     // NoGeometry の面（正当な形状の無い面）
+    if (facet_bad>facet_nogeom) {
+        PRINT_MESG("WARNING: TriPolygonDataFromLLMesh: %d facet(s) without TriangleList or Position (no polygon in the facet)\n", facet_bad - facet_nogeom);
+    }
+    int facet_num = Min(facet_idx, facet_pos);  // FACET総数（形状の無い面を含む．面の番号を揃えるため）
     int plygn_num = index_num/3;                // ポリゴン（CONTOUR）総数
 
     ////////////////////////////////////////////////////////////////////////////////////////////
     // ポリゴン（CONTOUR）データ格納用変数
     // コンストラクタで初期化される．freeTriPolygonData(tridata, num) で解放する（delete[]）
+    // 三角形の無いメッシュ（NoGeometry の面だけ等）は確保しない（第31回．newArray(0) は NULL を返し，メモリ不足のエラーと表示していた）
+    if (plygn_num<=0) {
+        PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: WARNING: no polygon in the mesh. (%d facets)\n", facet_num);
+        del_tList(&lpindex);
+        del_tList(&lppostn);
+        del_all_xml(&xml);
+        *fnum = 0;
+        *pnum = 0;
+        return NULL;
+    }
     TriPolygonData* tridata = newArray<TriPolygonData>(plygn_num);
     if (tridata==NULL) {
         PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: ERROR: no polygon data or out of memory! (%d)\n", plygn_num);
@@ -863,9 +1118,9 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
     }
 
     // Option: 法線ベクトル，UVマップ, Weights of Skin
-    tList* lpnorml = get_xml_content_list_bystr(xml, "<map><key>Normal</key><binary>");
-    tList* lptxtur = get_xml_content_list_bystr(xml, "<map><key>TexCoord0</key><binary>");
-    tList* lpweght = get_xml_content_list_bystr(xml, "<map><key>Weights</key><binary>");
+    tList* lpnorml = _get_llmesh_submesh_list(xml, "Normal", NULL, "binary", NULL);
+    tList* lptxtur = _get_llmesh_submesh_list(xml, "TexCoord0", NULL, "binary", NULL);
+    tList* lpweght = _get_llmesh_submesh_list(xml, "Weights", NULL, "binary", NULL);
 
     // Max, Min
     Vector<float>* pos_max = GetLLMeshPositionDomainMax(xml, facet_num);
@@ -910,9 +1165,18 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
         DEBUG_MODE PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: start setup tridata (%d/%d).\n", facet+1, facet_num);
         //
         int joints_num = 0;
-        if (lpidx==NULL || lppos==NULL || lpidx->altp==NULL || lppos->altp==NULL) {
+        if (lpidx==NULL || lppos==NULL) {
             PRINT_MESG("WARNING: TriPolygonDataFromLLMesh: invalid facet data! (%d)\n", facet);
             break;
+        }
+        // TriangleList 又は Position が無い面: この面のポリゴンは作らない．他の面のデータは使わない（F-01）
+        if (lpidx->altp==NULL || lppos->altp==NULL) {
+            lpidx = lpidx->next;
+            lppos = lppos->next;
+            if (lpnrm!=NULL) lpnrm = lpnrm->next;
+            if (lptxt!=NULL) lptxt = lptxt->next;
+            if (lpwgt!=NULL) lpwgt = lpwgt->next;
+            continue;
         }
         idx = decode_base64_Buffer(lpidx->altp->ldat.key);
         pos = decode_base64_Buffer(lppos->altp->ldat.key);
@@ -995,6 +1259,58 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
         tri_num = Min(plygn_num, tri_num);
     }
 
+    // Normal/TexCoord0/Weights が無い面のポリゴンに既定値を設定する（F-01，G-01）．
+    // MeshObjectData::importTriData() は最初のポリゴン（tridata[0]）の has_normal 等で，全ての面のデータの有無を決めるため，
+    // 既定値を設定しないと，最初の面に無い場合は全ての面のデータが使われず，途中の面に無い場合は不定な値（0）が使われる．
+    //   Normal:    そのポリゴンの面の法線（頂点の順 v0,v1,v2 の右手系．(v1-v0)x(v2-v0) を正規化．縮退・非有限の場合は (0,0,1)）．
+    //              法線の無い形状は出力されないため，全ての面に無い場合も設定する（G-01．第30回までは全ての面に無い場合は形状が出力されなかった）
+    //   TexCoord0: (0, 0)．一部の面だけに無い場合に設定する（全ての面に無い場合は従来通り設定しない）
+    //   Weights:   重み無し（大きさ 0．出力では重みの無い頂点として扱われる）．一部の面だけに無い場合に設定する（全ての面に無い場合は従来通り）
+    // 既に値を持つポリゴンの値は変えない．
+    {
+        bool any_nrm = false, any_tex = false, any_wgt = false;
+        for (int i=0; i<tri_num; i++) {
+            any_nrm |= tridata[i].has_normal;
+            any_tex |= tridata[i].has_texcrd;
+            any_wgt |= tridata[i].has_weight;
+        }
+        int def_nrm = 0, def_tex = 0, def_wgt = 0;
+        for (int i=0; i<tri_num; i++) {
+            if (!tridata[i].has_normal) {
+                Vector<double> e1 = tridata[i].vertex[1] - tridata[i].vertex[0];
+                Vector<double> e2 = tridata[i].vertex[2] - tridata[i].vertex[0];
+                double nx = e1.y*e2.z - e1.z*e2.y;
+                double ny = e1.z*e2.x - e1.x*e2.z;
+                double nz = e1.x*e2.y - e1.y*e2.x;
+                double nl = sqrt(nx*nx + ny*ny + nz*nz);
+                if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && std::isfinite(nl) && nl>=Zero_Eps) {
+                    nx /= nl; ny /= nl; nz /= nl;
+                }
+                else {                  // 縮退した三角形，非有限の座標
+                    nx = 0.0; ny = 0.0; nz = 1.0;
+                }
+                for (int vtx=0; vtx<3; vtx++) tridata[i].normal[vtx].set(nx, ny, nz);
+                tridata[i].has_normal = true;
+                def_nrm++;
+            }
+            if (any_tex && !tridata[i].has_texcrd) {
+                for (int vtx=0; vtx<3; vtx++) tridata[i].texcrd[vtx].set(0.0, 0.0);
+                tridata[i].has_texcrd = true;
+                def_tex++;
+            }
+            if (any_wgt && !tridata[i].has_weight) {
+                tridata[i].has_weight = true;       // weight[] は大きさ 0 のまま
+                def_wgt++;
+            }
+        }
+        if ((any_nrm && def_nrm>0) || def_tex>0 || def_wgt>0) {
+            PRINT_MESG("WARNING: TriPolygonDataFromLLMesh: some facets lack Normal/TexCoord0/Weights. default values are used. (%d/%d/%d polygons)\n", def_nrm, def_tex, def_wgt);
+        }
+        else if (def_nrm>0) {   // 全ての面に Normal が無い（Normal は任意データなので警告にしない）
+            DEBUG_MODE PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: no Normal in the mesh. face normals are used. (%d polygons)\n", def_nrm);
+        }
+    }
+
     freeNull(pos_max);
     freeNull(pos_min);
     freeNull(tex_max);
@@ -1006,6 +1322,16 @@ TriPolygonData*  jbxl::TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, 
     if (lptxtur!=NULL) del_tList(&lptxtur);
     if (lpweght!=NULL) del_tList(&lpweght);
     del_all_xml(&xml);
+
+    // 有効な三角形が無い（全ての三角形のインデックスが範囲外等）: 配列を解放して NULL を返す（第31回）．
+    // freeTriPolygonData(tridata, 0) は解放しないため，以前は確保した配列が解放されなかった（e4c6adb からのメモリリーク）．
+    if (tri_num<=0) {
+        PRINT_MESG("JBXL::TriPolygonDataFromLLMesh: WARNING: no valid polygon in the mesh. (%d facets)\n", facet_num);
+        freeTriPolygonData(tridata, plygn_num);
+        *fnum = 0;
+        *pnum = 0;
+        return NULL;
+    }
 
     *fnum = facet_num;
     *pnum = tri_num;
@@ -1110,7 +1436,8 @@ tXML*  jbxl::GetLLsdXMLFromLLMesh(uByte* buf, int sz, const char* key)
 @brief llmesh のXML形式データから PositionDomainの Max/Minパラメータを得る．
 
 PositionDomainはオプションなので，存在しない場合はデフォルト値を返す．@n
-llmeshデータ中の何れかのFACETに PositionDomainが存在した場合は，他の全てのFACETにも PositionDomainが存在しなければならない．
+llmeshデータ中の何れかのFACETに PositionDomainが存在した場合は，他の全てのFACETにも PositionDomainが存在しなければならない．@n
+存在しない（又は壊れている）FACETは，そのFACETだけデフォルト値にする．各FACETの値は，そのFACETの map の値だけを使う（F-01）．
 
 @param xml    llmeshデータの入った XML形式の llsdデータ
 @param facet  FACETの数．つまり返すベクトルデータの配列の大きさ．
@@ -1132,14 +1459,11 @@ Vector<float>*  jbxl::GetLLMeshPositionDomainMaxMin(tXML* xml, int facet, bool m
         else     vect[i].set(-5.0, -5.0, -5.0);
     }
 
-    Buffer buf = make_Buffer(LDATA);
-    cat_s2Buffer("<map><key>PositionDomain</key><map><key>", &buf);
-    if (max) cat_s2Buffer("Max", &buf);
-    else     cat_s2Buffer("Min", &buf);
-    cat_s2Buffer("</key><array><real>", &buf);
+    // 各サブメッシュの map の直下の PositionDomain の Max/Min の array の最初の <real>（E-01．以前は
+    // get_xml_node_list_bystr(xml, "<map><key>PositionDomain</key><map><key>Max</key><array><real>") でツリー全体から探していた）
 
     int vnum = 0;
-    tList* lptop = get_xml_node_list_bystr(xml, (char*)buf.buf);
+    tList* lptop = _get_llmesh_submesh_list(xml, "PositionDomain", max ? "Max" : "Min", "array", "real");
     tList* lp = lptop;
     while (lp!=NULL) {
         if (lp->altp!=NULL) vnum++;
@@ -1148,39 +1472,36 @@ Vector<float>*  jbxl::GetLLMeshPositionDomainMaxMin(tXML* xml, int facet, bool m
 
     // PositionDomainが存在しない．
     if (vnum == 0) {
-        free_Buffer(&buf);
-        del_tList(&lptop);
+        if (lptop!=NULL) del_tList(&lptop);
         return vect;
     }
-    else if (vnum != facet) {
+    else if (vnum < facet - _count_llmesh_nogeometry(xml)) {
+        // 一部の面に無い．無い面だけデフォルト値にする（F-01．以前は有る面の値を順に詰めて使ったため，無い面の後の面の値がずれていた）
+        // NoGeometry の面（形状の無い正当な面）は数えない
         PRINT_MESG("WARNING: GetLLMeshPositionDomainMaxMin: facet number missmatch! (%d != %d)\n", vnum, facet);
-        //free_Buffer(&buf);
-        //del_tList(&lptop);
-        //return vect;
-        facet = Min(vnum, facet);
     }
 
-    //
+    // リストの要素は面毎に 1つ（_get_llmesh_submesh_list()）．count は面の番号
     int count = 0;
     lp = lptop;
     while (count<facet && lp!=NULL) {
         if (lp->altp!=NULL) {
             tList* lpreal = lp->altp;
             if (lpreal->next==NULL || lpreal->ysis==NULL || lpreal->ysis->next==NULL ||
-                lpreal->ysis->ysis==NULL || lpreal->ysis->ysis->next==NULL) {      // 壊れたデータ: デフォルト値のまま
+                lpreal->ysis->ysis==NULL || lpreal->ysis->ysis->next==NULL) {      // 壊れたデータ: この面はデフォルト値のまま（F-01）
                 PRINT_MESG("WARNING: GetLLMeshPositionDomainMaxMin: invalid PositionDomain data!\n");
-                break;
             }
-            vect[count].x = (float)atof((char*)lpreal->next->ldat.key.buf);
-            vect[count].y = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
-            vect[count].z = (float)atof((char*)lpreal->ysis->ysis->next->ldat.key.buf);
-            count++;
+            else {
+                vect[count].x = (float)atof((char*)lpreal->next->ldat.key.buf);
+                vect[count].y = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
+                vect[count].z = (float)atof((char*)lpreal->ysis->ysis->next->ldat.key.buf);
+            }
         }
+        count++;
         lp = lp->next;
     }
 
     del_tList(&lptop);
-    free_Buffer(&buf);
 
     return vect;
 }
@@ -1191,7 +1512,8 @@ Vector<float>*  jbxl::GetLLMeshPositionDomainMaxMin(tXML* xml, int facet, bool m
 
 TexCoord0Domainは TexCoord0オプションが存在する場合は必須．@n
 この辺の取り扱いは複雑なので，オプション扱いにして，TexCoord0Domainが存在しない場合はデフォルト値を返す．@n
-ただし，llmeshデータ中の何れかのFACETに TexCoord0Domainが存在した場合は，他の全てのFACETにも TexCoord0Domainが存在しなければならない．
+各FACETの値は，そのFACETの map の値だけを使う．存在しない，又は壊れている（Max/Min のそれぞれ）FACETは，そのFACETだけデフォルト値にする．@n
+他のFACETの値は変えない（F-01．第30回までは，TexCoord0を持つFACETの一部に TexCoord0Domainが無い場合，全てのFACETをデフォルト値にしていた）．
 
 @param xml    llmeshデータの入った XML形式の llsdデータ
 @param facet  FACETの数．つまり返すベクトルデータの配列の大きさ．
@@ -1213,14 +1535,11 @@ UVMap<float>*  jbxl::GetLLMeshTexCoordDomainMaxMin(tXML* xml, int facet, bool ma
         else     uvmp[i].set(0.0, 0.0);
     }
 
-    Buffer buf = make_Buffer(LDATA);
-    cat_s2Buffer("<map><key>TexCoord0Domain</key><map><key>", &buf);
-    if (max) cat_s2Buffer("Max", &buf);
-    else     cat_s2Buffer("Min", &buf);
-    cat_s2Buffer("</key><array><real>", &buf);
+    // 各サブメッシュの map の直下の TexCoord0Domain の Max/Min の array の最初の <real>（E-01．以前は
+    // get_xml_node_list_bystr(xml, "<map><key>TexCoord0Domain</key><map><key>Max</key><array><real>") でツリー全体から探していた）
 
     int tnum = 0;
-    tList* lptop = get_xml_node_list_bystr(xml, (char*)buf.buf);
+    tList* lptop = _get_llmesh_submesh_list(xml, "TexCoord0Domain", max ? "Max" : "Min", "array", "real");
     tList* lp = lptop;
     while (lp!=NULL) {
         if (lp->altp!=NULL) tnum++;
@@ -1229,42 +1548,50 @@ UVMap<float>*  jbxl::GetLLMeshTexCoordDomainMaxMin(tXML* xml, int facet, bool ma
 
     // TexCoord0Domainが存在しない．
     if (tnum==0) {
-        free_Buffer(&buf);
-        del_tList(&lptop);
-        return uvmp;
-    }
-    else if (tnum!=facet) {
-        PRINT_MESG("WARNING: GetLLMeshTexCoordDomainMaxMin: facet number missmatch\n");
-        free_Buffer(&buf);
-        del_tList(&lptop);
+        if (lptop!=NULL) del_tList(&lptop);
         return uvmp;
     }
 
-    //
+    // TexCoord0 を持つが TexCoord0Domain（Max/Min）の無い面: その面だけデフォルト値にする（F-01．他の面の値は変えない）
+    int nodom = 0;
+    tList* lptex = _get_llmesh_submesh_list(xml, "TexCoord0", NULL, "binary", NULL);
+    tList* lt = lptex;
+    lp = lptop;
+    while (lt!=NULL && lp!=NULL) {
+        if (lt->altp!=NULL && lp->altp==NULL) nodom++;
+        lt = lt->next;
+        lp = lp->next;
+    }
+    if (lptex!=NULL) del_tList(&lptex);
+    if (nodom>0) {
+        PRINT_MESG("WARNING: GetLLMeshTexCoordDomainMaxMin: %d facet(s) have no TexCoord0Domain %s. default values are used for them.\n", nodom, max ? "Max" : "Min");
+    }
+
+    // リストの要素は面毎に 1つ（_get_llmesh_submesh_list()）．count は面の番号
     int count = 0;
     lp = lptop;
     while (count<facet && lp!=NULL) {
         if (lp->altp!=NULL) {
             tList* lpreal = lp->altp;
-            if (lpreal->next==NULL || lpreal->ysis==NULL || lpreal->ysis->next==NULL) {   // 壊れたデータ: デフォルト値のまま
+            if (lpreal->next==NULL || lpreal->ysis==NULL || lpreal->ysis->next==NULL) {   // 壊れたデータ: この面はデフォルト値のまま（F-01）
                 PRINT_MESG("WARNING: GetLLMeshTexCoordDomainMaxMin: invalid TexCoord0Domain data!\n");
-                break;
             }
-            float u = (float)atof((char*)lpreal->next->ldat.key.buf);
-            float v = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
-            if      (u> 1.0e10) u =  1.0;
-            else if (u<-1.0e10) u = -1.0;
-            if      (v> 1.0e10) v =  1.0;
-            else if (v<-1.0e10) v = -1.0;
-            uvmp[count].u = u;
-            uvmp[count].v = v;
-            count++;
+            else {
+                float u = (float)atof((char*)lpreal->next->ldat.key.buf);
+                float v = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
+                if      (u> 1.0e10) u =  1.0;
+                else if (u<-1.0e10) u = -1.0;
+                if      (v> 1.0e10) v =  1.0;
+                else if (v<-1.0e10) v = -1.0;
+                uvmp[count].u = u;
+                uvmp[count].v = v;
+            }
         }
+        count++;
         lp = lp->next;
     }
 
     del_tList(&lptop);
-    free_Buffer(&buf);
 
     return uvmp;
 }

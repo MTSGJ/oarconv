@@ -21,6 +21,7 @@ protected:
     BOOL     noOffset;          // No Offset
     BOOL     procJoints;
     BOOL     lindenTree;        // リンデンツリーを生成する
+    BOOL     noAvatar;          // アバターを出力しない（チェックボックス）
 //
 protected:
     CButton* outputDaeButton;
@@ -36,6 +37,7 @@ protected:
     CButton* procJointsButton;
     CButton* noOffsetButton;
     CButton* lindenTreeButton;
+    CButton* noAvatarButton;
 
 public:
     void     getParameters(CParameterSet* param);

@@ -57,6 +57,7 @@ public:
     BOOL     noOffset;
     BOOL     procJoints;
     BOOL     lindenTree;          // リンデンツリーを生成する
+    BOOL     noAvatar;            // アバターを出力しない（既定は FALSE＝出力する）
 
     float    terrainScale;
     float    xShift;

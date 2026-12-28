@@ -13,7 +13,7 @@ void  oarconv_help(FILE* fp)
     fprintf(fp, "         [-s start_no.] [-e end_no.]\n");
     fprintf(fp, "         [-x shift_of_x_direction] [-y shift_of_y_direction] [-z shift_of_z_direction]\n");
     fprintf(fp, "         [--oar OAR_file]\n");
-    fprintf(fp, "         [--dae | --obj | --gltf | --glb | --stl] [--unity | --ue] [--dg | --nooffset] [--joint] [--ltree]\n");
+    fprintf(fp, "         [--dae | --obj | --gltf | --glb | --stl] [--unity | --ue] [--dg | --nooffset] [--joint] [--ltree] [--noavatar]\n");
     fprintf(fp, "         [-d] [-v] [-h | --help]\n");
     fprintf(fp, "\n");
 
@@ -44,6 +44,9 @@ void  oarconv_help(FILE* fp)
     fprintf(fp, "   --nooffset : same for --dg\n");
     fprintf(fp, "   --joint : Process Joints\n");
     fprintf(fp, "   --ltree : generate Linden trees with the same shape as the Second Life Viewer. default is billboard trees.\n");
+    fprintf(fp, "   --noavatar : do not export avatars. by default, static non-mesh (system) avatars are generated from the appearance notecards in the objects\n");
+    fprintf(fp, "                (shape algorithm ported from the Second Life Viewer). each avatar is output as a separate solid object.\n");
+    fprintf(fp, "                the avatar data (avatar_lad.xml etc.) are read from character/ in the assets directories.\n");
 
     fprintf(fp, "   -d : debug mode. display debug information. \n");
     fprintf(fp, "   -v : display version information. \n");
