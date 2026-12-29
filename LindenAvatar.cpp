@@ -3,7 +3,7 @@
 
 @file    LindenAvatar.cpp
 @author  Fumi.Iseki
-@date    2026 12/27
+@date    2026/12/27
 
 @sa Viewer_Source: indra/llappearance/llpolymesh.cpp, llpolymorph.cpp, lldriverparam.cpp, llpolyskeletaldistortion.cpp
 @sa Viewer_Source: indra/llappearance/llavatarjointmesh.cpp, llavatarappearance.cpp, llavatarappearancedefines.cpp

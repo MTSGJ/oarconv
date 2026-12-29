@@ -1,6 +1,6 @@
 ﻿
 /**
-@brief 非メッシュアバター（システムアバター）のサポート（既定で有効．--noavatar で無効）
+@brief 非メッシュアバター（システムアバター）のサポート
 @file  AvatarTool.cpp
 
 外見ノートカード（osAgentSaveAppearance で保存した LLSD）を読み，アバターの体（ベースメッシュ）と装着物を
@@ -30,7 +30,7 @@ MeshObjectData として生成する．形状の計算は LindenAvatar.cpp（Sec
 アバターの形状の計算（Viewer のコードの移植）は LindenAvatar.cpp（LGPL 2.1）にある．
 
 @author  Fumi.Iseki
-@date    2026 12/29
+@date    2026/12/29
 */
 
 #include "AvatarTool.h"
@@ -700,7 +700,7 @@ bool  AvatarTool::loadBase(const char* astdirs)
     }
     // 有効な外見ノートカードが最初に見つかった時にだけ呼ばれる（OARTool::generateAvatarData()）．一度だけ表示する
     PRINT_MESG("AvatarTool::loadBase: WARNING: appearance notecards are found, but valid avatar data (%s/avatar_lad.xml etc.) are not found in the assets directories.\n", OART_AVATAR_CHARACTER_DIR);
-    PRINT_MESG("AvatarTool::loadBase: WARNING: avatars are not exported. place the avatar data of the Second Life Viewer (see assets/character/README.txt), or use --noavatar.\n");
+    PRINT_MESG("AvatarTool::loadBase: WARNING: avatars are not exported. place the avatar data of the Second Life Viewer (see assets/character/README.txt).\n");
     return false;
 }
 

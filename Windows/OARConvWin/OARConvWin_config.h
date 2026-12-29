@@ -7,14 +7,14 @@
 
 
 #ifdef WIN64
-#define		OARCONV_VERSION			"OARConvWin 1.9.1 (x64)"
+#define		OARCONV_VERSION			"OARConvWin 2.0.0 (x64)"
 #else
-#define		OARCONV_VERSION			"OARConvWin 1.9.1 (x86)"
+#define		OARCONV_VERSION			"OARConvWin 2.0.0 (x86)"
 #endif
 // change also OARConvWin.rc2 -> Version
 
 
-#define		OARCONV_CONFIG_PATH		"\\NSL\\OARConvWin\\"
+#define		OARCONV_CONFIG_PATH		"\\MTSGJ\\OARConvWin\\"
 #define		OARCONV_CONFIG_FILE		"OARConvWin.cfg"
 #define		OARCONV_WINSIZE_FILE	"OARConvWin.size"
 

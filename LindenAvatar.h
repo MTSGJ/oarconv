@@ -6,7 +6,7 @@
 
 @file    LindenAvatar.h
 @author  Fumi.Iseki
-@date    2026 12/27
+@date    2026/12/27
 */
 
 /*

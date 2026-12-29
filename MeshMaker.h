@@ -6,7 +6,7 @@
 @file  MeshMaker.h
 
 @author  Fumi.Iseki 
-@date    2024 5/3
+@date    2026/12/17
 
 @sa OpenSim/Region/Physics/Meshing/Meshmerizer.cs
 */
@@ -96,7 +96,7 @@ double           GetSculptSurfaceArea(MSGraph<uByte> grd, int type);    ///< 計
 SkinJointData*   SkinJointDataFromLLMesh(uByte* mesh, int sz);
 SkinJointData*   SkinJointDataFromSkinXML(tXML* skin);
 tXML*            GetLLsdSkinRootMap(tXML* skin);                       ///< スキン情報の XML のルートの map
-tXML*            GetLLsdMapValue(tXML* map, const char* key);           ///< LLSD の map の直下だけを調べる
+tXML*            GetLLsdMapValue(tXML* map, const char* key);          ///< LLSD の map の直下だけを調べる
 bool             isMeshAvatarSkin(SkinJointData* skin_joint);
 TriPolygonData*  TriPolygonDataFromLLMesh(uByte* mesh, int sz, int* fnum, int* pnum);
 TriPolygonData*  TriPolygonDataFromLLMeshFile(const char* filename,  int* fnum, int* pnum, SkinJointData** skin_joint);

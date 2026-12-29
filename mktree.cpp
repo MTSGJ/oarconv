@@ -2,7 +2,7 @@
 @brief   ツリープリムの生成のテスト
 
 @author  Fumi.Iseki 
-@date   2015 5/31
+@date   2015/05/31
 @version 1.0
 */
 

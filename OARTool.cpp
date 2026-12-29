@@ -3,7 +3,7 @@
 
 @file   OARTool.cpp
 @author Fumi.Iseki 
-@date   2014 10/5
+@date   2026/12/29
 */
 
 #include "OARTool.h"
@@ -1310,7 +1310,7 @@ tar データを prefix の下に展開する．先に CountTarFiles() で全体
 @retval JBXL_NORMAL            正常終了．
 @retval JBXL_CANCEL            キャンセルされた．
 @retval JBXL_FILE_WRITE_ERROR  作成・書き込みに失敗したエントリがある．
-@retval JBXL_MALLOC_ERROR       メモリの確保に失敗した．展開を中止した（途中までのファイルは残る）．
+@retval JBXL_MALLOC_ERROR      メモリの確保に失敗した．展開を中止した（途中までのファイルは残る）．
 @retval その他の負数           不正な引数，壊れたデータなど．何も書き込んでいない．
 
 成功した場合は，展開先と今回の tar から書き込んだ OAR データの数を記録する（GetDataInfo() で使用する）．
@@ -1806,8 +1806,8 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
     OBJData*       obj  = NULL;
     FBXData*       fbx  = NULL;
     GLTFData*      gltf = NULL;
-    bool  gltf_hierarchy = false;       // setJointsHierarchy() を呼んだか
-    bool  fbx_hierarchy  = false;
+    bool gltf_hierarchy = false;       // setJointsHierarchy() を呼んだか
+    bool fbx_hierarchy  = false;
     BrepSolidList* stl  = NULL;
 
     // DAE

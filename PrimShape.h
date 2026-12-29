@@ -6,7 +6,7 @@
 @file  PrimShape.h
 
 @author  Fumi.Iseki 
-@date    2014 9/16
+@date    2026/12/27
 
 @sa http://opensimulator.org/
 @sa OpenSim/Region/Physics/Meshing/PrimMesher.cs

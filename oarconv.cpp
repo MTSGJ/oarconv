@@ -3,7 +3,7 @@
 
 @author  Fumi.Iseki and Austin Tate
 @date    2026/12/29
-@version 1.21.0
+@version 2.0.0
 */
 
 #include "oarconv.h"
@@ -70,11 +70,11 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--stl"))  { format  = JBXL_3D_FORMAT_STL_A;}  // STLデータを出力
         else if (!strcmp(argv[i], "--tga"))  { texture = JBXL_TEXTURE_TGA;}      // テクスチャとして TGA ファイルを使う
         else if (!strcmp(argv[i], "--png"))  { texture = JBXL_TEXTURE_PNG;}      // テクスチャとして PNG ファイルを使う
-        else if (!strcmp(argv[i], "--dg"))   { degeneracy = true;}
-        else if (!strcmp(argv[i], "--nooffset")) { degeneracy = true;}
-        else if (!strcmp(argv[i], "--joint")){ procJoints = true;}
-        else if (!strcmp(argv[i], "--ltree")){ lindenTree = true;}   // リンデンツリーを生成する
-        else if (!strcmp(argv[i], "--noavatar")){ systemAvatar = false;}   // 外見ノートカードからアバターを出力しない
+        else if (!strcmp(argv[i], "--nooffset")) { degeneracy = true;}           // オフセットを無視する
+        else if (!strcmp(argv[i], "--dg"))   { degeneracy = true;}               // --nooffset と同じ
+        else if (!strcmp(argv[i], "--joint")){ procJoints = true;}               // joint を処理する
+        else if (!strcmp(argv[i], "--ltree")){ lindenTree = true;}               // リンデンツリーを生成する
+        else if (!strcmp(argv[i], "--noavatar")){ systemAvatar = false;}         // 外見ノートカードからアバターを出力しない
         else if (!strcmp(argv[i], "--help")) { oarconv_help(stdout); exit(0);}
         else  {
             PRINT_MESG("%s : unknown option [%s]\n", argv[0], argv[i]);

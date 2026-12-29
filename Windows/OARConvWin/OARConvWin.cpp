@@ -134,7 +134,7 @@ BOOL  COARConvWinApp::InitInstance()
     AfxEnableControlContainer();
     Enable3dControlsStatic();    // MFC と静的にリンクしている場合にはここを呼び出してください．
 
-    SetRegistryKey(_T("OARConvWin by NSL"));
+    SetRegistryKey(_T("OARConvWin by MTSGJ"));
     LoadStdProfileSettings(4);   // 標準の INI ファイルのオプションをロードします (MRU を含む)
 
     ///////////////////////////////////////////////////////////////////////////////

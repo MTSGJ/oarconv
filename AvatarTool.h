@@ -2,7 +2,7 @@
 #define  __JBXL_OS_AVATAR_TOOL_H_
 
 /**
-@brief 非メッシュアバター（システムアバター）のサポート（既定で有効．--noavatar で無効）
+@brief 非メッシュアバター（システムアバター）のサポート
 @file  AvatarTool.h
 
 外見ノートカード（osAgentSaveAppearance で保存した LLSD）から，Second Life Viewer の形状生成アルゴリズムを移植した
@@ -10,7 +10,7 @@
 実際の Viewer の表示との数値・画像による比較は行っていない．未対応の処理（モーフマスク付きのモーフ等）は LindenAvatar.cpp を参照．
 
 @author  Fumi.Iseki
-@date    2026 12/27
+@date    2026/12/27
 */
 
 #include <string>

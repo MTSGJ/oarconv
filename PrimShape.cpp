@@ -1157,32 +1157,32 @@ void  PrimShapeParam::GetParamFromBaseShape(PrimBaseShape shape)
 //
 void  PrimShapeParam::PrintParam(void)
 {
-    PRINT_MESG("PrimShapeParam.objectName  = %s\n", objectName.buf);
-    PRINT_MESG("PrimShapeParam.pCode       = %d\n", pCode);
-    PRINT_MESG("PrimShapeParam.state       = %d\n", state);
-    PRINT_MESG("PrimShapeParam.profCurve   = %d\n", profCurve);
-    PRINT_MESG("PrimShapeParam.pathCurve   = %d\n", pathCurve);
+    PRINT_MESG("PrimShapeParam.objectName     = %s\n", objectName.buf);
+    PRINT_MESG("PrimShapeParam.pCode          = %d\n", pCode);
+    PRINT_MESG("PrimShapeParam.state          = %d\n", state);
+    PRINT_MESG("PrimShapeParam.profCurve      = %d\n", profCurve);
+    PRINT_MESG("PrimShapeParam.pathCurve      = %d\n", pathCurve);
 
     PRINT_MESG("----------------------------------\n");
-    PRINT_MESG("PrimShapeParam.profBegin   = %f\n", (float)profBegin);
-    PRINT_MESG("PrimShapeParam.profEnd     = %f\n", (float)profEnd);
-    PRINT_MESG("PrimShapeParam.profHollow  = %f\n", (float)profHollow);
+    PRINT_MESG("PrimShapeParam.profBegin      = %f\n", (float)profBegin);
+    PRINT_MESG("PrimShapeParam.profEnd        = %f\n", (float)profEnd);
+    PRINT_MESG("PrimShapeParam.profHollow     = %f\n", (float)profHollow);
 
     PRINT_MESG("----------------------------------\n");
-    PRINT_MESG("PrimShapeParam.pathBegin   = %f\n", (float)pathBegin);
-    PRINT_MESG("PrimShapeParam.pathEnd     = %f\n", (float)pathEnd);
-    PRINT_MESG("PrimShapeParam.pathScaleX  = %f\n", (float)pathScaleX);
-    PRINT_MESG("PrimShapeParam.pathScaleY  = %f\n", (float)pathScaleY);
-    PRINT_MESG("PrimShapeParam.pathShearX  = %f\n", (float)pathShearX);
-    PRINT_MESG("PrimShapeParam.pathShearY  = %f\n", (float)pathShearY);
-    PRINT_MESG("PrimShapeParam.pathSkew    = %f\n", (float)pathSkew);
-    PRINT_MESG("PrimShapeParam.pathTaperX  = %f\n", (float)pathTaperX);
-    PRINT_MESG("PrimShapeParam.pathTaperY  = %f\n", (float)pathTaperY);
+    PRINT_MESG("PrimShapeParam.pathBegin      = %f\n", (float)pathBegin);
+    PRINT_MESG("PrimShapeParam.pathEnd        = %f\n", (float)pathEnd);
+    PRINT_MESG("PrimShapeParam.pathScaleX     = %f\n", (float)pathScaleX);
+    PRINT_MESG("PrimShapeParam.pathScaleY     = %f\n", (float)pathScaleY);
+    PRINT_MESG("PrimShapeParam.pathShearX     = %f\n", (float)pathShearX);
+    PRINT_MESG("PrimShapeParam.pathShearY     = %f\n", (float)pathShearY);
+    PRINT_MESG("PrimShapeParam.pathSkew       = %f\n", (float)pathSkew);
+    PRINT_MESG("PrimShapeParam.pathTaperX     = %f\n", (float)pathTaperX);
+    PRINT_MESG("PrimShapeParam.pathTaperY     = %f\n", (float)pathTaperY);
     PRINT_MESG("PrimShapeParam.pathTwistBegin = %f\n", (float)pathTwistBegin);
     PRINT_MESG("PrimShapeParam.pathTwistEnd   = %f\n", (float)pathTwistEnd);
 
-    PRINT_MESG("PrimShapeParam.pathRadius  = %f\n", (float)pathRadius);
-    PRINT_MESG("PrimShapeParam.pathRevol   = %f\n", (float)pathRevol);
+    PRINT_MESG("PrimShapeParam.pathRadius     = %f\n", (float)pathRadius);
+    PRINT_MESG("PrimShapeParam.pathRevol      = %f\n", (float)pathRevol);
 
     PRINT_MESG("----------------------------------\n");
     if (sculptEntry) PRINT_MESG("PrimShapeParam.sculptEntry = true\n");

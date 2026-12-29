@@ -6,7 +6,7 @@
 
 @file    LindenTree.h
 @author  Fumi.Iseki
-@date    2026 12/27
+@date    2026/12/27
 
 @sa Viewer_Source: indra/newview/llvotree.cpp, indra/newview/llvotree.h
 @sa Viewer_Source: indra/newview/noise.cpp,    indra/newview/noise.h

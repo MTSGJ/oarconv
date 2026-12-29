@@ -6,7 +6,7 @@
 
 @file    TerrainMesher.h
 @author  Fumi.Iseki, K.Suzuki 
-@date    2014 10/
+@date    2014/10/
 
 @sa http://opensimulator.org/
 @sa http://www.nsl.tuis.ac.jp/xoops/modules/xpwiki/?OpenSim%2Fr32file

@@ -4,7 +4,7 @@
 @file    SculptMesher.cpp
 @author  Fumi.Iseki  iseki@solar-system.tuis.ac.jp
 @version 2.0
-@date    2026 12/17
+@date    2026/12/17
 
 @sa http://opensimulator.org/
 @sa http://wiki.secondlife.com/wiki/Sculpted_Prims:_Technical_Explanation

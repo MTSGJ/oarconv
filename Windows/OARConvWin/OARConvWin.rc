@@ -277,7 +277,7 @@ BEGIN
         BLOCK "041103a4"
         BEGIN
             VALUE "Comments", "Subaru Projects"
-            VALUE "CompanyName", "NSL"
+            VALUE "CompanyName", "MTSGJ"
             VALUE "FileDescription", "OAR Converter"
             VALUE "FileVersion", "1.9.x.0"
             VALUE "InternalName", "OARConvWin.exe"
@@ -724,7 +724,7 @@ BEGIN
         BLOCK "000903a4"
         BEGIN
             VALUE "Comments", "Subaru Projects"
-            VALUE "CompanyName", "NSL"
+            VALUE "CompanyName", "MTSGJ"
             VALUE "FileDescription", "OAR Converter"
             VALUE "FileVersion", "1.9.x.0"
             VALUE "InternalName", "OARConvWin.exe"

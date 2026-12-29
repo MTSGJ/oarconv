@@ -6,7 +6,7 @@
 @file    GeneralTool.h
 
 @author  Fumi.Iseki 
-@date    2024 7/27
+@date    2026/12/29
 */
 
 #include "tools++.h"
