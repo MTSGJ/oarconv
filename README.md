@@ -2,7 +2,7 @@
 
 ## OverView
 * Convert OAR file of OpenSimulator to Collada/OBJ/glTF(glb)/FBX (7.4 binary) files for Unity/UE5
-  * FBX output is for static meshes only (joints/skins are not supported yet, --joint is ignored)
+  * FBX output supports static meshes, and the skeletons and skins of rigged meshes with --joint (no animation)
 * **OARConv** is for Linux/Unix
 * **OARConvWin** is for MS Windows
 
@@ -110,7 +110,7 @@
    --obj : output Wavefront OBJ file(s).
    --gltf: output glTF file(s).
    --glb : output glb file(s).
-   --fbx : output FBX (binary 7.4) file(s). joints (skins) are not supported yet (--joint is ignored).
+   --fbx : output FBX (binary 7.4) file(s). with --joint, the skeletons (LimbNode) and skins (Skin/Cluster, BindPose) of rigged meshes are also output.
    --stl : output STL ASCII file(s).
    --unity : for Unity Engine.
    --ue  : for Unreal Engine.
@@ -118,7 +118,7 @@
    --tga : use TGA file as texture.
    --png : use PNG file as texture. (default)
    --nooffset : same for --dg
-   --joint : Process Joints (DAE, glTF and glb only)
+   --joint : Process Joints (DAE, glTF, glb and FBX)
    --noavatar : do not export avatars. by default, static non-mesh (system) avatars are generated from the appearance notecards in the objects
                 (shape algorithm ported from the Second Life Viewer). each avatar is output as a separate solid object.
                 the avatar data (avatar_lad.xml etc.) are read from character/ in the assets directories.

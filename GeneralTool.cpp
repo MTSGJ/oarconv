@@ -204,6 +204,52 @@ tList*  jbxl::selectJointsFromXMLTemplate(SkinJointData* joints, tXML* joints_te
 }
 
 
+// getJointsHierarchyFromXMLTemplate() の本体．pp とその妹のノードを調べる．parent は最も近い祖先のジョイントの ID
+static tList*  _get_joints_hierarchy(tXML* pp, int parent, tList* lt, int* id)
+{
+    for (tXML* xp=pp; xp!=NULL; xp=xp->ysis) {
+        int pid = parent;
+        if (xp->ldat.id==XML_NAME_NODE && xp->ldat.key.buf!=NULL && !strcmp((const char*)xp->ldat.key.buf, "node")) {
+            char* type = xml_get_node_attr(xp, "type");
+            char* name = xml_get_node_attr(xp, "name");
+            if (type!=NULL && name!=NULL && !strcmp(type, "\"JOINT\"")) {
+                lt = add_tList_node_bystr(lt, *id, parent, "name", name, NULL, 0);
+                pid = *id;
+                (*id)++;
+            }
+        }
+        if (xp->next!=NULL) lt = _get_joints_hierarchy(xp->next, pid, lt, id);
+    }
+    return lt;
+}
+
+
+/**
+tList*  jbxl::getJointsHierarchyFromXMLTemplate(tXML* joints_template)
+
+XMLのJointのテンプレート joints_template の全てのジョイント (type="JOINT" の node) の階層を，selectJointsFromXMLTemplate() と
+同じ形式のリストにして返す．FBXData/GLTFData::setJointsHierarchy() に渡す正規の階層 (間引く前の木) に使う．
+selectJointsFromXMLTemplate() と違い，joints_template は変更しない (selectJointsFromXMLTemplate() より前に呼ぶこと)．
+
+@retval list->ldat.id   ジョイントの ID (テンプレートの中の順番)
+@retval list->ldat.lv   親ジョイント (最も近い祖先のジョイント) の ID．根は -1
+@retval list->ldat.key  "name" 固定．
+@retval list->ldat.val  ジョイントの名前．文字の最初と最後に " が付く．例："\"mPelvis\""
+@retval NULL            joints_template が NULL
+*/
+tList*  jbxl::getJointsHierarchyFromXMLTemplate(tXML* joints_template)
+{
+    if (joints_template==NULL) return NULL;
+
+    tList* list = new_tList_anchor_node();
+    int id = 0;
+    tXML* top = joints_template;
+    if (top->ldat.id==XML_ANCHOR_NODE) top = top->next;
+    _get_joints_hierarchy(top, -1, list, &id);
+    return list;
+}
+
+
 tList*  jbxl::_set_parent_joins(tTree* pp, tList* list)
 {
     if (pp!=NULL) {

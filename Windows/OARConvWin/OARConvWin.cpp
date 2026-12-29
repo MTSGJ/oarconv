@@ -766,7 +766,7 @@ void  COARConvWinApp::convertAllData()
 
     int num = _convertAllData();
     if (num >= 0) {
-        // 出力に失敗したファイルがある場合は知らせる（現在は FBX だけ）
+        // 出力に失敗したファイルがある場合は知らせる（全ての形式）
         if (oarTool.GetOutputErrorNum() > 0) {
             CString errformat;
             CString errmesg;
@@ -865,7 +865,7 @@ void  COARConvWinApp::convertSelectedData(int* selectedObjs, int selectedNums)
     //
     int num = _convertSelectedData(selectedObjs, selectedNums);
     if (num >= 0) {
-        // 出力に失敗したファイルがある場合は知らせる（現在は FBX だけ）
+        // 出力に失敗したファイルがある場合は知らせる（全ての形式）
         if (oarTool.GetOutputErrorNum() > 0) {
             CString errformat;
             CString errmesg;
@@ -933,7 +933,7 @@ void  COARConvWinApp::convertOneData(int index)
     //
     int num = _convertOneData(index);
     if (num >= 0) {
-        // 出力に失敗したファイルがある場合は知らせる（現在は FBX だけ）
+        // 出力に失敗したファイルがある場合は知らせる（全ての形式）
         if (oarTool.GetOutputErrorNum() > 0) {
             CString errformat;
             CString errmesg;
@@ -1117,7 +1117,8 @@ void  COARConvWinApp::updateStatusBar(CString oar_path, CString out_path)
         }
     }
     else if (appParam.outputFormat == JBXL_3D_FORMAT_FBX) {
-        prefix = _T(" FBX | ");                    // FBX のジョイントは未対応なので JOINTS は表示しない
+        prefix = _T(" FBX | ");
+        if (appParam.procJoints) prefix += _T("JOINTS | ");
         if (appParam.noOffset) {
             no_offset_flg = true;
             prefix += _T("NO_OFFSET | ");

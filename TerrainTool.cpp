@@ -809,7 +809,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
             }
 */
             //
-            bool           out_ok = true;   // 出力に失敗した場合は false（現在は FBX だけ）．生成数に数えない
+            bool           out_ok = true;   // 出力に失敗した場合は false（全ての形式）．生成数に数えない
             ColladaXML*    dae  = NULL;
             OBJData*       obj  = NULL;
             GLTFData*      gltf = NULL;
@@ -826,7 +826,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
                 //
                 dae->addShell(data, true, NULL);
                 dae->closeSolid();
-                dae->outputFile((char*)objname.buf, (char*)path.buf, XML_SPACE_FORMAT);
+                out_ok = dae->outputFile((char*)objname.buf, (char*)path.buf, XML_SPACE_FORMAT);
                 freeColladaXML(dae);
             }
             // OBJ
@@ -842,7 +842,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
                 obj->affineTrans->computeMatrix();
                 obj->closeSolid();
                 //obj->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_PTM_DIR, OART_DEFAULT_TEX_DIR, OART_DEFAULT_MTL_DIR);
-                obj->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_MTL_DIR);
+                out_ok = obj->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_MTL_DIR);
                 freeOBJData(obj);
             }
             // GLTF
@@ -857,7 +857,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
                 gltf->closeSolid();
                 //
                 //gltf->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_PTM_DIR, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
-                gltf->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
+                out_ok = gltf->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
                 freeGLTFData(gltf);
             }
             // FBX
@@ -880,7 +880,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
                 stl = new BrepSolidList();
                 stl->addShell(data);
                 stl->closeSolid();
-                stl->outputFile(get_file_name((char*)objname.buf), (char*)path.buf, ascii);
+                out_ok = stl->outputFile(get_file_name((char*)objname.buf), (char*)path.buf, ascii);
                 freeBrepSolidList(stl);
             }
             //

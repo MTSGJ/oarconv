@@ -261,8 +261,7 @@ void COutFormatDLG::OnBnClickedRadioFbx()
 		outputUnityButton->SetCheck(1);
 		outputUEButton->SetCheck(0);
 	}
-	// FBX のジョイント（スキン）は未対応（静的なメッシュだけを出力する）．対応したら有効にする
-	procJointsButton->EnableWindow(FALSE);
+	procJointsButton->EnableWindow(TRUE);
 	noOffsetButton->EnableWindow(TRUE);
 }
 

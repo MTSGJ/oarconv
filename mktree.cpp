@@ -79,7 +79,8 @@ int main(int argc, char** argv)
         facet = facet->next;
     }
     dae->addShell(data, false, NULL);
-    dae->outputFile("test_tree.dae", oar.get_outpath());
+    int exitcode = 0;
+    if (!dae->outputFile("test_tree.dae", oar.get_outpath())) exitcode = 1;     // 出力に失敗した場合は終了コードで知らせる
 
     /////////////////////////////////////////////////////////////
     dae->free();
@@ -95,6 +96,6 @@ int main(int argc, char** argv)
     free_Buffer(&adddir);
     free_Buffer(&texture);
 
-    return 0;
+    return exitcode;
 }
 

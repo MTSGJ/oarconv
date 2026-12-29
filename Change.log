@@ -30,7 +30,7 @@
     FBX files are output to Phantoms/ or Solids/ like the other formats
     fix the normals of the OBJ output of shells with a non-uniform scale (the normals were only rotated) (needs OBJDataTool of JunkBox_Lib)
     report FBX output errors: a failed FBX file is not counted as converted, the CLI exits with 1 and OARConvWin shows a message (IDS_STR_ERR_OUTPUT). FBX files are written through a temporary file
-    --joint is ignored for FBX with a warning (joints/skins are not supported yet). the joints checkbox of OARConvWin is disabled for FBX
+    (first stage of FBX: static meshes only. --joint was ignored for FBX and the joints checkbox of OARConvWin was disabled for FBX. joints/skins were added later, see below)
     fix the normals of the rigged mesh attachments of the avatars with a non-uniform scale (the deform matrix was used for the normals instead of its cofactor matrix)
     mirrored (negative scale) shells keep their mirroring in glTF/GLB, and OBJ/FBX reverse the triangle order (needs AffineTrans/OBJDataTool/FBXDataTool of JunkBox_Lib)
     FBX files are written through an exclusively created temporary file with a random name in the output directory and replaced without removing the existing file first (MoveFileEx on Windows). an existing file is kept when the output fails. replaced files keep their permissions
@@ -38,6 +38,13 @@
     fix the inverse bind matrices of rigged meshes in glTF/GLB for UE (--joint) with mirrored or non-uniformly scaled and rotated prims (needs AffineTrans/GLTFDataTool of JunkBox_Lib)
     new FBX files are created with the permission 0600 (further restricted by the umask; set it after the conversion to share them), also while they are written. an existing FBX file keeps its permission. the umask of the process is not changed (needs FBXDataTool of JunkBox_Lib)
     the output transform of a deformed rigged mesh attachment is computed and checked before the vertices are updated, so a failure leaves the mesh unchanged (it is not exported)
+    add the skeletons and skins of rigged meshes to the FBX output with --joint (LimbNode, Skin/Cluster deformers and BindPose, written without the FBX SDK; no animation). --joint is no longer ignored for FBX, and the joints checkbox of OARConvWin is enabled for FBX (JOINTS is shown in the status bar). the static FBX output without --joint is not changed (needs FBXDataTool of JunkBox_Lib)
+    shells rigged to the same skeleton share one skeleton in FBX in the same way as glTF/GLB (also with different bind space units or axes). a shell whose skin data are invalid, or whose vertices have no weights, is output as a static mesh with a warning
+    the full joint hierarchy of the joints template is given to FBX/glTF/GLB, so shells that omit intermediate joints share one skeleton with the correct parents regardless of the order of the shells. skeletons created separately are merged when a later shell connects them (needs FBXDataTool/GLTFDataTool of JunkBox_Lib)
+    output failures of all formats (DAE, OBJ/MTL, glTF/BIN, GLB, STL, FBX) are counted, reported and returned as the exit code 1 (also for terrains, avatars and mktree). an existing file is not destroyed and an incomplete file is not left by a failed output. an existing file in a read-only folder can not be replaced (needs JunkBox_Lib)
+    a failed output never removes a file committed by another output, and an output path that is not a regular file or a symbolic link (FIFO, device etc.) is not replaced. OBJ/MTL and STL files with NaN or Inf values are not output (needs JunkBox_Lib)
+    a new file is committed without replacing a file created by another output at the same time (link(); renameat2(RENAME_NOREPLACE) on Linux file systems without hard links). where neither is available, new files can not be output. STL output fails when a vertex or a normal of the solids is NaN or Inf (needs JunkBox_Lib)
+    an existing FBX file that is not writable (read-only) is not replaced, the same as the other formats (needs FBXDataTool of JunkBox_Lib)
 
 1.9.1
     fix Unity Editor extensions (SelectOARShader.cs etc.)

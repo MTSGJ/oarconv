@@ -47,6 +47,8 @@ void  setDegenerateFname(Buffer* out_fname, int engine, Vector<double> shift, co
 // XMLのJointのテンプレートから，必要な jount の情報だけ抜き出して返す
 tList*  selectJointsFromXMLTemplate(SkinJointData* joints, tXML* joints_template);
 tList*  _set_parent_joins(tXML* joints_template, tList* list);
+// XMLのJointのテンプレートから，全てのジョイントの階層（間引く前の正規の階層）を返す．テンプレートは変更しない
+tList*  getJointsHierarchyFromXMLTemplate(tXML* joints_template);
 
 void  makeFolders(const char* base, const char* sub);
 void  rmFolders(const char* base, const char* tex);

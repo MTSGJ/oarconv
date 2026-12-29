@@ -1806,6 +1806,8 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
     OBJData*       obj  = NULL;
     FBXData*       fbx  = NULL;
     GLTFData*      gltf = NULL;
+    bool  gltf_hierarchy = false;       // setJointsHierarchy() を呼んだか
+    bool  fbx_hierarchy  = false;
     BrepSolidList* stl  = NULL;
 
     // DAE
@@ -2051,6 +2053,12 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
                         if (path!=NULL) joints_template = xml_parse_file(path);     // not free
                         else PRINT_MESG("OARTool::generateSolidData: WARNING: Joints template xml file is not found!\n");
                     }
+                    if (joints_template!=NULL && !gltf_hierarchy) {     // 正規のジョイントの階層 (間引く前のテンプレートの木)
+                        tList* hl = getJointsHierarchyFromXMLTemplate(joints_template);
+                        gltf->setJointsHierarchy(hl);
+                        del_tList(&hl);
+                        gltf_hierarchy = true;
+                    }
                     tList* jl = selectJointsFromXMLTemplate(skin_joint, joints_template);
                     gltf->addShell(mesh, collider, skin_joint, jl);
                 }
@@ -2061,6 +2069,12 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
                         char* path = get_resource_path(OART_JOINT_TEMPLATE_FILE, assetsFiles);
                         if (path!=NULL) joints_template = xml_parse_file(path);     // not free
                         else PRINT_MESG("OARTool::generateSolidData: WARNING: Joints template xml file is not found!\n");
+                    }
+                    if (joints_template!=NULL && !fbx_hierarchy) {      // 正規のジョイントの階層 (間引く前のテンプレートの木)
+                        tList* hl = getJointsHierarchyFromXMLTemplate(joints_template);
+                        fbx->setJointsHierarchy(hl);
+                        del_tList(&hl);
+                        fbx_hierarchy = true;
                     }
                     tTree* jl = selectJointsFromXMLTemplate(skin_joint, joints_template);
                     fbx->addShell(mesh, collider, skin_joint, jl);
@@ -2171,7 +2185,9 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
 bool  OARTool::outputSolidData(int format, const char* fname, void* solid)
 
 それぞれの形式の SOLIDデータからファイルを出力する．
-出力に失敗した場合は outputErrorNum を 1増やして false を返す（現在は FBX だけ．他の形式は従来どおり true を返す）．
+全ての形式 (DAE，OBJ，glTF，GLB，FBX，STL) で outputFile() の戻り値を調べ，出力に失敗した場合は outputErrorNum を 1増やして false を返す．
+OBJ と MTL，glTF と BIN のように複数のファイルを出力する形式でも，1つの出力として 1 だけ数える．
+出力するデータが無い (solid が NULL，又は形状が無いので outputFile() が出力しなかった) 場合は失敗ではない．
 出力先は 大域変数 pathOUT, pathPTM で指定されたディレクトリ．
 
 @param format   出力用データフォーマット
@@ -2205,7 +2221,7 @@ bool  OARTool::outputSolidData(int format, const char* fname, void* solid)
         if (dae->phantom_out) out_path = dup_Buffer(pathPTM);
         else                  out_path = dup_Buffer(pathSLD);
         //
-        dae->outputFile((char*)out_fname.buf, (char*)out_path.buf, XML_SPACE_FORMAT);
+        ret = dae->outputFile((char*)out_fname.buf, (char*)out_path.buf, XML_SPACE_FORMAT);
     }
 
     // OBJ
@@ -2226,7 +2242,7 @@ bool  OARTool::outputSolidData(int format, const char* fname, void* solid)
             //obj->outputFile((char*)out_fname.buf, (char*)pathOUT.buf, OART_DEFAULT_PTM_DIR, OART_DEFAULT_TEX_DIR, OART_DEFAULT_MTL_DIR);
         }
         /**/
-        obj->outputFile((char*)out_fname.buf, (char*)out_path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_MTL_DIR);
+        ret = obj->outputFile((char*)out_fname.buf, (char*)out_path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_MTL_DIR);
     }
 
     // GLTF or GLB
@@ -2247,7 +2263,7 @@ bool  OARTool::outputSolidData(int format, const char* fname, void* solid)
             //gltf->outputFile((char*)out_fname.buf, (char*)pathOUT.buf, OART_DEFAULT_PTM_DIR, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
         }
         /**/
-        gltf->outputFile((char*)out_fname.buf, (char*)out_path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
+        ret = gltf->outputFile((char*)out_fname.buf, (char*)out_path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
     }
 
     // FBX
@@ -2277,7 +2293,7 @@ bool  OARTool::outputSolidData(int format, const char* fname, void* solid)
         bool ascii = true;
         if (format==JBXL_3D_FORMAT_STL_B) ascii = false;
         out_path = dup_Buffer(pathOUT);
-        stl->outputFile((char*)out_fname.buf, (char*)out_path.buf, ascii);
+        ret = stl->outputFile((char*)out_fname.buf, (char*)out_path.buf, ascii);
     }
 
     if (!ret) outputErrorNum++;

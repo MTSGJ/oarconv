@@ -123,7 +123,7 @@ private:
 public:
     int    terrainNum;
     int    objectsNum;
-    int    outputErrorNum;      // 出力に失敗したファイルの数（現在は FBX だけを数える．ClearOutputErrorNum() で 0 にする）
+    int    outputErrorNum;      // 出力に失敗した論理出力の数（全ての形式．OBJ+MTL 等も 1 と数える．ClearOutputErrorNum() で 0 にする）
 
 public:
     bool   forUnity4;           // Unity4.x 用
