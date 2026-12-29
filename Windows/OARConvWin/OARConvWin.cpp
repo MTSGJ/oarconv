@@ -762,9 +762,18 @@ void  COARConvWinApp::convertAllData()
     updateMenuBar();
 
     oarTool.MakeOutputFolder();
+    oarTool.ClearOutputErrorNum();
 
     int num = _convertAllData();
     if (num >= 0) {
+        // 出力に失敗したファイルがある場合は知らせる（現在は FBX だけ）
+        if (oarTool.GetOutputErrorNum() > 0) {
+            CString errformat;
+            CString errmesg;
+            errformat.LoadString(IDS_STR_ERR_OUTPUT);
+            errmesg.Format(errformat, oarTool.GetOutputErrorNum());
+            MessageBoxDLG(IDS_STR_ERROR, errmesg, MB_OK, m_pMainWnd);
+        }
         CString format;
         CString mesg;
         format.LoadString(IDS_STR_CONVERT_NUM);
@@ -851,10 +860,19 @@ void  COARConvWinApp::convertSelectedData(int* selectedObjs, int selectedNums)
     isConverting = true;
     updateMenuBar();
     oarTool.MakeOutputFolder();
+    oarTool.ClearOutputErrorNum();
 
     //
     int num = _convertSelectedData(selectedObjs, selectedNums);
     if (num >= 0) {
+        // 出力に失敗したファイルがある場合は知らせる（現在は FBX だけ）
+        if (oarTool.GetOutputErrorNum() > 0) {
+            CString errformat;
+            CString errmesg;
+            errformat.LoadString(IDS_STR_ERR_OUTPUT);
+            errmesg.Format(errformat, oarTool.GetOutputErrorNum());
+            MessageBoxDLG(IDS_STR_ERROR, errmesg, MB_OK, m_pMainWnd);
+        }
         CString format;
         CString mesg;
         format.LoadString(IDS_STR_CONVERT_NUM);
@@ -911,9 +929,18 @@ void  COARConvWinApp::convertOneData(int index)
     isConverting = true;
     updateMenuBar();
     oarTool.MakeOutputFolder();
+    oarTool.ClearOutputErrorNum();
     //
     int num = _convertOneData(index);
     if (num >= 0) {
+        // 出力に失敗したファイルがある場合は知らせる（現在は FBX だけ）
+        if (oarTool.GetOutputErrorNum() > 0) {
+            CString errformat;
+            CString errmesg;
+            errformat.LoadString(IDS_STR_ERR_OUTPUT);
+            errmesg.Format(errformat, oarTool.GetOutputErrorNum());
+            MessageBoxDLG(IDS_STR_ERROR, errmesg, MB_OK, m_pMainWnd);
+        }
         CString strformat;
         CString mesg;
         strformat.LoadString(IDS_STR_CONVERT_NUM);
@@ -1090,8 +1117,7 @@ void  COARConvWinApp::updateStatusBar(CString oar_path, CString out_path)
         }
     }
     else if (appParam.outputFormat == JBXL_3D_FORMAT_FBX) {
-        prefix = _T(" FBX | ");
-        if (appParam.procJoints) prefix += _T("JOINTS | ");
+        prefix = _T(" FBX | ");                    // FBX のジョイントは未対応なので JOINTS は表示しない
         if (appParam.noOffset) {
             no_offset_flg = true;
             prefix += _T("NO_OFFSET | ");

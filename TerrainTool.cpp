@@ -809,6 +809,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
             }
 */
             //
+            bool           out_ok = true;   // 出力に失敗した場合は false（現在は FBX だけ）．生成数に数えない
             ColladaXML*    dae  = NULL;
             OBJData*       obj  = NULL;
             GLTFData*      gltf = NULL;
@@ -861,7 +862,6 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
             }
             // FBX
             else if (dataFormat==JBXL_3D_FORMAT_FBX) {
-                // Not Implemented yet
                 fbx = new FBXData();
                 fbx->no_offset   = noOffset;
                 fbx->phantom_out = false;
@@ -870,7 +870,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
                 fbx->closeSolid();
                 //
                 //fbx->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_PTM_DIR, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
-                fbx->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
+                out_ok = fbx->outputFile((char*)objname.buf, (char*)path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
                 freeFBXData(fbx);
             }
             // STL
@@ -892,7 +892,7 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
             freeContourBaseData(facetdata);
             freeMeshObjectData(data);
             count++;
-            gnum++;
+            if (out_ok) gnum++;
         }
     }
     return gnum;

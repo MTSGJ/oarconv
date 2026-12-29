@@ -500,6 +500,7 @@ BEGIN
     IDS_STR_EXTRACT_GZIP    "OARファイルを解凍中．しばらくお待ちください．．．"
     IDS_STR_NOT_OAR         "指定されたデータは OARではありません!!"
     IDS_STR_ERR_TERRAIN     "土地データの一部を変換できませんでした"
+    IDS_STR_ERR_OUTPUT      "%d 個のファイルを出力できませんでした"
     IDS_STR_STATUSBAR_INIT  "OAR Path:                                                                                                                                                      "
 END
 
@@ -940,6 +941,7 @@ BEGIN
     IDS_STR_EXTRACT_GZIP    "Extracting OAR file..."
     IDS_STR_NOT_OAR         "Not OAR data or file!!"
     IDS_STR_ERR_TERRAIN     "Failed to convert some terrain data"
+    IDS_STR_ERR_OUTPUT      "Failed to output %d file(s)"
     IDS_STR_STATUSBAR_INIT  "OAR Path:                                                                                                                                                      "
 END
 

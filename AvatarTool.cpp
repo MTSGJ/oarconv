@@ -30,7 +30,7 @@ MeshObjectData として生成する．形状の計算は LindenAvatar.cpp（Sec
 アバターの形状の計算（Viewer のコードの移植）は LindenAvatar.cpp（LGPL 2.1）にある．
 
 @author  Fumi.Iseki
-@date    2026 12/27
+@date    2026 12/29
 */
 
 #include "AvatarTool.h"
@@ -44,6 +44,7 @@ MeshObjectData として生成する．形状の計算は LindenAvatar.cpp（Sec
 #include <cerrno>
 #include <climits>
 #include <set>
+#include <stdexcept>
 
 
 using namespace jbxl;
@@ -719,6 +720,7 @@ public:
     AvatarSkinDeformer(const LindenAvatar* av, Vector<double> s, Quaternion<double> q) { avatar = av; shift = s; rotate = q; failed = 0; skin = NULL;}
 
     int   deform(TriPolygonData* tridata, int tri_num, SkinJointData* skin, AffineTrans<double>& affine);
+    int   deform_body(TriPolygonData* tridata, int tri_num, SkinJointData* skin, AffineTrans<double>& affine);
     // MeshObjectDataFromPrimShape() にメッシュファイルのスキン情報を読ませず，検査済みのスキン情報を使わせる
     bool  getSkin(SkinJointData** sk) { if (sk!=NULL) *sk = skin; return true;}
 
@@ -732,6 +734,14 @@ static bool  finite_vector_xyz(double x, double y, double z)
     return (std::isfinite(x) && std::isfinite(y) && std::isfinite(z) &&
             fabs(x)<=OART_AVATAR_MAX_COORD && fabs(y)<=OART_AVATAR_MAX_COORD && fabs(z)<=OART_AVATAR_MAX_COORD);
 }
+
+
+#ifdef AVATARTOOL_TEST_HOOKS
+// 試験専用の失敗の注入（AVATARTOOL_TEST_HOOKS を定義して，このソースを試験プログラムに取り込んだ場合だけ有効）．
+// 1: 一時領域の確保の後，2 番目の三角形の計算中に std::bad_alloc を投げる．2: 出力時のアフィン変換の行列を失わせる
+// (Matrix の確保の失敗と同じ状態)．製品のビルドでは何もしない．
+static int  _avatar_test_point = 0;
+#endif
 
 
 static bool  finite_matrix(const double m[4][4])
@@ -751,8 +761,23 @@ static bool  finite_matrix(const double m[4][4])
 
 全ての頂点と法線を一時領域で計算し，全て成功した場合だけ tridata を書き換える．
 スキン情報が無いメッシュは DEFORM_NONE，スキン情報があるが変形できない（重みが無い，行列が不正，非有限値が生じる等）メッシュは DEFORM_FAILED．
+作業領域の確保に失敗した場合 (std::bad_alloc 等) も DEFORM_FAILED（tridata と affine は変更しない．メッシュは出力しない）．
+出力時のアフィン変換も一時的な AffineTrans で作って検査し（Matrix の確保の失敗は例外にならず空の行列になるので，値で確認する），
+全て成功した後に，確保を伴わない代入だけで tridata と affine を書き換える．
 */
 int  AvatarSkinDeformer::deform(TriPolygonData* tridata, int tri_num, SkinJointData* skin, AffineTrans<double>& affine)
+{
+    try {
+        return deform_body(tridata, tri_num, skin, affine);
+    }
+    catch (std::exception&) {
+        return fail("no more memory (or too many vertices)");
+    }
+}
+
+
+/// deform() の本体．tridata と affine は最後に（全ての計算が終わってから）書き換えるので，途中で例外が起きても変更されない
+int  AvatarSkinDeformer::deform_body(TriPolygonData* tridata, int tri_num, SkinJointData* skin, AffineTrans<double>& affine)
 {
     if (skin==NULL || skin->num_joints<=0) return DEFORM_NONE;       // リグ付きメッシュではない
     if (avatar==NULL) return fail("no avatar");
@@ -766,12 +791,17 @@ int  AvatarSkinDeformer::deform(TriPolygonData* tridata, int tri_num, SkinJointD
     if (!has_weight) return fail("the rigged mesh has no weights");
 
     int jnum = skin->num_joints;
+    // 要素数の上限 (size_t が 32bit の場合も乗算が溢れないように，確保と添字の計算の前に検査する)．
+    // 実際の関節数はスキン情報の大きさ (OART_AVATAR_MAX_SKIN_SIZE) で，三角形の数は確保済みの tridata で制限されているが，ここでも確認する
+    if ((size_t)jnum > std::vector<double>().max_size()/16) return fail("too many joints");
+    if ((size_t)tri_num > std::vector<Vector<double> >().max_size()/3) return fail("too many triangles");
     double bs[4][4];
     for (int i=0; i<4; i++) for (int j=0; j<4; j++) bs[i][j] = skin->bind_shape.element(i+1, j+1);
     if (!finite_matrix(bs)) return fail("invalid bind shape matrix");
 
     std::vector<double> mats(16*(size_t)jnum, 0.0);
     for (int j=0; j<jnum; j++) {
+        size_t mj = 16*(size_t)j;
         const char* name = skin->joint_names.get_value(j);
         if (name==NULL) return fail("invalid joint name");
         double ib[4][4], m[4][4];
@@ -783,7 +813,7 @@ int  AvatarSkinDeformer::deform(TriPolygonData* tridata, int tri_num, SkinJointD
         }
         // m * bind_shape
         for (int r=0; r<4; r++) for (int c=0; c<4; c++) {
-            mats[16*j + 4*r + c] = m[r][0]*bs[0][c] + m[r][1]*bs[1][c] + m[r][2]*bs[2][c] + m[r][3]*bs[3][c];
+            mats[mj + 4*r + c] = m[r][0]*bs[0][c] + m[r][1]*bs[1][c] + m[r][2]*bs[2][c] + m[r][3]*bs[3][c];
         }
     }
     for (size_t e=0; e<mats.size(); e++) {
@@ -793,7 +823,11 @@ int  AvatarSkinDeformer::deform(TriPolygonData* tridata, int tri_num, SkinJointD
     // 一時領域で計算する
     std::vector<Vector<double> > vtx(3*(size_t)tri_num), nrm(3*(size_t)tri_num);
     for (int t=0; t<tri_num; t++) {
+#ifdef AVATARTOOL_TEST_HOOKS
+        if (_avatar_test_point==1 && t==1) throw std::bad_alloc();
+#endif
         for (int v=0; v<3; v++) {
+            size_t tv = 3*(size_t)t + v;
             double m[16];
             double sum = 0.0;
             for (int e=0; e<16; e++) m[e] = 0.0;
@@ -805,7 +839,7 @@ int  AvatarSkinDeformer::deform(TriPolygonData* tridata, int tri_num, SkinJointD
                     if (w<0) return fail("negative weight");
                     if (w==0) continue;
                     if (j>=jnum) return fail("weight for a joint index out of joint_names");   // 別の関節には割り当てない
-                    for (int e=0; e<16; e++) m[e] += mats[16*j + e]*(double)w;
+                    for (int e=0; e<16; e++) m[e] += mats[16*(size_t)j + e]*(double)w;
                     sum += (double)w;
                 }
             }
@@ -822,35 +856,64 @@ int  AvatarSkinDeformer::deform(TriPolygonData* tridata, int tri_num, SkinJointD
             q.y = m[4]*p.x + m[5]*p.y + m[6]*p.z  + m[7];
             q.z = m[8]*p.x + m[9]*p.y + m[10]*p.z + m[11];
             if (!finite_vector_xyz(q.x, q.y, q.z)) return fail("invalid (non-finite or too large) deformed vertex");
-            vtx[3*t+v] = q;
+            vtx[tv] = q;
 
             if (tridata[t].has_normal) {
+                // 法線は変形の行列の線形部分 M (3x3) の余因子行列 cof(M) = det(M) M^-T で変換する（拡大縮小が等方でない
+                // bind_shape 等でも面に垂直になる．M が特異でも定義でき，det(M)<0 では頂点の順番による向きと一致する）
                 Vector<double> n = tridata[t].normal[v];
+                double c00 = m[5]*m[10] - m[6]*m[9],  c01 = m[6]*m[8]  - m[4]*m[10], c02 = m[4]*m[9] - m[5]*m[8];
+                double c10 = m[2]*m[9]  - m[1]*m[10], c11 = m[0]*m[10] - m[2]*m[8],  c12 = m[1]*m[8] - m[0]*m[9];
+                double c20 = m[1]*m[6]  - m[2]*m[5],  c21 = m[2]*m[4]  - m[0]*m[6],  c22 = m[0]*m[5] - m[1]*m[4];
                 Vector<double> r;
-                r.x = m[0]*n.x + m[1]*n.y + m[2]*n.z;
-                r.y = m[4]*n.x + m[5]*n.y + m[6]*n.z;
-                r.z = m[8]*n.x + m[9]*n.y + m[10]*n.z;
+                r.x = c00*n.x + c01*n.y + c02*n.z;      // cij は M の (i,j) 要素の余因子．(M a)x(M b) = cof(M) (a x b)
+                r.y = c10*n.x + c11*n.y + c12*n.z;
+                r.z = c20*n.x + c21*n.y + c22*n.z;
                 double len = sqrt(r.x*r.x + r.y*r.y + r.z*r.z);
                 if (len>0.0 && std::isfinite(len)) { r.x /= len; r.y /= len; r.z /= len;}
                 else r = n;                 // 変換で潰れた法線は元の法線を使う
                 if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z)) return fail("invalid normal");
-                nrm[3*t+v] = r;
+                nrm[tv] = r;
             }
         }
     }
 
-    // 全ての頂点の変形に成功したので書き換える
-    for (int t=0; t<tri_num; t++) {
-        for (int v=0; v<3; v++) {
-            tridata[t].vertex[v] = vtx[3*t+v];
-            if (tridata[t].has_normal) tridata[t].normal[v] = nrm[3*t+v];
-        }
+    // 出力時のアフィン変換（アバターの位置と回転）を一時的な AffineTrans で作る．Matrix の確保に失敗すると例外ではなく
+    // 空の行列（要素は共通のダミー）になるので，計算した行列の値を検査する: 全て有限，最下行が (0,0,0,1)，平行移動が shift，
+    // 回転の部分が正規直交 (R R^T = I)．
+    AffineTrans<double> out;
+    out.setShift(shift);
+    out.setRotation(rotate);
+    out.setScale(1.0, 1.0, 1.0);
+    out.computeMatrix();
+#ifdef AVATARTOOL_TEST_HOOKS
+    if (_avatar_test_point==2) out.free();
+#endif
+    bool ok = true;
+    double om[4][4];
+    for (int r=0; r<4; r++) for (int c=0; c<4; c++) om[r][c] = out.element(r+1, c+1);
+    if (!finite_matrix(om)) ok = false;
+    if (ok && (om[3][0]!=0.0 || om[3][1]!=0.0 || om[3][2]!=0.0 || om[3][3]!=1.0)) ok = false;
+    if (ok && (om[0][3]!=shift.x || om[1][3]!=shift.y || om[2][3]!=shift.z)) ok = false;
+    for (int i=0; ok && i<3; i++) for (int k=0; k<3; k++) {
+        double d = om[i][0]*om[k][0] + om[i][1]*om[k][1] + om[i][2]*om[k][2];
+        if (fabs(d - (i==k ? 1.0 : 0.0)) > 1.0e-6) ok = false;
+    }
+    if (!ok) {
+        out.free();
+        return fail("cannot compute the output transform (no more memory?)");
     }
 
-    affine.setShift(shift);
-    affine.setRotation(rotate);
-    affine.setScale(1.0, 1.0, 1.0);
-    affine.computeMatrix();
+    // 全ての計算に成功したので書き換える（以下は確保を伴わない代入だけ）
+    for (int t=0; t<tri_num; t++) {
+        for (int v=0; v<3; v++) {
+            size_t tv = 3*(size_t)t + v;
+            tridata[t].vertex[v] = vtx[tv];
+            if (tridata[t].has_normal) tridata[t].normal[v] = nrm[tv];
+        }
+    }
+    affine.free();
+    affine = out;           // 浅いコピー．out の行列の所有権を affine に移す（out は解放しない）
     return DEFORM_DONE;
 }
 

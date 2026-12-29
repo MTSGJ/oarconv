@@ -123,6 +123,7 @@ private:
 public:
     int    terrainNum;
     int    objectsNum;
+    int    outputErrorNum;      // 出力に失敗したファイルの数（現在は FBX だけを数える．ClearOutputErrorNum() で 0 にする）
 
 public:
     bool   forUnity4;           // Unity4.x 用
@@ -184,6 +185,8 @@ public:
     bool   GetSystemAvatar(void) { return systemAvatar;}
     tList* GetObjectsList(void) { return objectsFiles;}
     char*  GetOutPath(void) { return get_outpath(); }   // not free
+    int    GetOutputErrorNum(void) { return outputErrorNum;}
+    void   ClearOutputErrorNum(void) { outputErrorNum = 0;}
 
     Buffer ExtractOAR(Buffer oarfile, mode_t mode);
     int    ExtractTar(Buffer dec, Buffer prefix, mode_t mode);
@@ -196,7 +199,7 @@ public:
 
     // オブジェクト データ
     void*  generateSolidData(int format, const char* fname, int num=1, bool useBrep=false, char* command=NULL);
-    void   outputSolidData(int format, const char* fname, void* solid);
+    bool   outputSolidData(int format, const char* fname, void* solid);
     void   freeSolidData(int format, void* solid);
     int    generateAvatarData(int format, const char* fname, bool useBrep=false, char* command=NULL);
 

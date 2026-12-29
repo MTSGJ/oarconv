@@ -47,6 +47,7 @@ void  OARTool::init(void)
     terrainShift.set(0.0, 0.0, 0.0);
 
     objectsNum      = 0;
+    outputErrorNum  = 0;
 
     settingsFiles   = NULL;     // Files list in settings
     terrainsFiles   = NULL;     // Files list in terrains
@@ -1648,13 +1649,14 @@ int  OARTool::GenerateObjectFromDataIndex(int startnum, int stopnum, bool useBre
     if (stopnum<0) stopnum = objectsNum;
     int num = 0;
     int cnt = 0;
+    int err = outputErrorNum;
     while (lp!=NULL) {
         num++;
         if (num>=startnum && num<=stopnum) {
             //
             char* file_path = (char*)lp->ldat.val.buf;
             void* solid = generateSolidData(dataFormat, file_path, num, useBrep, command);
-            outputSolidData(dataFormat, get_file_name(file_path), solid);
+            outputSolidData(dataFormat, get_file_name(file_path), solid);     // 失敗した場合は outputErrorNum を数える
             freeSolidData(dataFormat, solid);
             if (systemAvatar) generateAvatarData(dataFormat, file_path, useBrep, command);    // 非メッシュアバター（--noavatar で無効）
             //
@@ -1669,6 +1671,12 @@ int  OARTool::GenerateObjectFromDataIndex(int startnum, int stopnum, bool useBre
         lp = lp->next;
     }
     if (counter!=NULL && counter->cancel) cnt = -1;
+    else if (outputErrorNum>err) {
+        // 出力に失敗したファイルの数を除く（アバターのファイルも含むので，0 未満にはしない）
+        PRINT_MESG("OARTool::GenerateObjectFromDataIndex: ERROR: failed to output %d file(s).\n", outputErrorNum - err);
+        cnt -= outputErrorNum - err;
+        if (cnt<0) cnt = 0;
+    }
 
     return cnt;
 }
@@ -1692,6 +1700,7 @@ int  OARTool::GenerateObjectFromDataList(int* objlist, int objnum, bool useBrep,
 
     int num = 0;
     int cnt = 0;
+    int err = outputErrorNum;
     while (lp!=NULL) {
         if (num==objlist[cnt]) {
             //
@@ -1714,6 +1723,12 @@ int  OARTool::GenerateObjectFromDataList(int* objlist, int objnum, bool useBrep,
         lp = lp->next;
     }
     if (counter!=NULL && counter->cancel) cnt = -1;
+    else if (outputErrorNum>err) {
+        // 出力に失敗したファイルの数を除く（cnt はループでは objlist の位置なので，最後に引く）
+        PRINT_MESG("OARTool::GenerateObjectFromDataList: ERROR: failed to output %d file(s).\n", outputErrorNum - err);
+        cnt -= outputErrorNum - err;
+        if (cnt<0) cnt = 0;
+    }
 
     return cnt;
 }
@@ -2153,24 +2168,29 @@ void*  OARTool::generateSolidData(int format, const char* fname, int num, bool u
 
 
 /**
-void  OARTool::outputSolidData(int format, const char* fname, void* solid)
+bool  OARTool::outputSolidData(int format, const char* fname, void* solid)
 
 それぞれの形式の SOLIDデータからファイルを出力する．
+出力に失敗した場合は outputErrorNum を 1増やして false を返す（現在は FBX だけ．他の形式は従来どおり true を返す）．
 出力先は 大域変数 pathOUT, pathPTM で指定されたディレクトリ．
 
 @param format   出力用データフォーマット
 @param fname    出力ファイル名
 @param solid    出力データ
 @param affine   アフィン変換 (solid->affineTrans)
+
+@retval true   出力した（または出力するデータが無い）
+@retval false  出力に失敗した
 */
-void  OARTool::outputSolidData(int format, const char* fname, void* solid)
+bool  OARTool::outputSolidData(int format, const char* fname, void* solid)
 {
     DEBUG_MODE {
         PRINT_MESG("OARTool::outputSolidData: start.\n");
         if (solid==NULL) PRINT_MESG("OARTool::outputSolidData: solid data is NULL. return.\n");
     }
-    if (solid==NULL || fname==NULL) return;
+    if (solid==NULL || fname==NULL) return true;
     //
+    bool ret = true;
     fname = get_file_name(fname);
     Buffer out_fname = make_Buffer_str(fname);
     Buffer out_path  = init_Buffer();
@@ -2248,7 +2268,7 @@ void  OARTool::outputSolidData(int format, const char* fname, void* solid)
             //fbx->outputFile((char*)out_fname.buf, (char*)pathOUT.buf, OART_DEFAULT_PTM_DIR, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);
         }
         /**/
-        fbx->outputFile((char*)out_fname.buf, (char*)out_path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);   // 他の形式と同じく Phantoms/Solids に出力する
+        ret = fbx->outputFile((char*)out_fname.buf, (char*)out_path.buf, OART_DEFAULT_TEX_DIR, OART_DEFAULT_BIN_DIR);   // 他の形式と同じく Phantoms/Solids に出力する
     }
 
     // STL
@@ -2260,9 +2280,10 @@ void  OARTool::outputSolidData(int format, const char* fname, void* solid)
         stl->outputFile((char*)out_fname.buf, (char*)out_path.buf, ascii);
     }
 
+    if (!ret) outputErrorNum++;
     free_Buffer(&out_path);
     free_Buffer(&out_fname);
-    return;
+    return ret;
 }
 
 
@@ -2487,9 +2508,9 @@ int  OARTool::generateAvatarData(int format, const char* fname, bool useBrep, ch
         }
         out_name += ".xml";                 // 拡張子は outputSolidData() で変換される
         PRINT_MESG("OARTool::generateAvatarData: output avatar %s\n", out_name.c_str());
-        outputSolidData(format, out_name.c_str(), solid);
+        bool ok = outputSolidData(format, out_name.c_str(), solid);      // 失敗した場合は outputErrorNum を数える
         freeSolidData(format, solid);
-        outnum++;
+        if (ok) outnum++;
     }
 
     avatarRequests.clear();

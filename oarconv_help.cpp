@@ -35,7 +35,7 @@ void  oarconv_help(FILE* fp)
     fprintf(fp, "   --obj : output Wavefront OBJ file(s).\n");
     fprintf(fp, "   --gltf: output glTF file(s).\n");
     fprintf(fp, "   --glb : output glb file(s). \n");
-    fprintf(fp, "   --fbx : output FBX (binary 7.4) file(s). joints (skins) are not supported yet.\n");
+    fprintf(fp, "   --fbx : output FBX (binary 7.4) file(s). joints (skins) are not supported yet (--joint is ignored).\n");
     fprintf(fp, "   --stl : output STL ASCII file(s).\n");
     fprintf(fp, "   --unity : for Unity Engine.\n");
     fprintf(fp, "   --ue  : for Unreal Engine.\n");
@@ -43,7 +43,7 @@ void  oarconv_help(FILE* fp)
     fprintf(fp, "   --tga : use TGA file as texture.\n");
     fprintf(fp, "   --png : use PNG file as texture. (default)\n");
     fprintf(fp, "   --nooffset : same for --dg\n");
-    fprintf(fp, "   --joint : Process Joints\n");
+    fprintf(fp, "   --joint : Process Joints (DAE, glTF and glb only)\n");
     fprintf(fp, "   --ltree : generate Linden trees with the same shape as the Second Life Viewer. default is billboard trees.\n");
     fprintf(fp, "   --noavatar : do not export avatars. by default, static non-mesh (system) avatars are generated from the appearance notecards in the objects\n");
     fprintf(fp, "                (shape algorithm ported from the Second Life Viewer). each avatar is output as a separate solid object.\n");

@@ -29,6 +29,15 @@
     add the FBX output (--fbx, binary FBX 7.4, written without the FBX SDK): static meshes with normals, UVs, materials (diffuse color, opacity, glow) and diffuse textures (Textures/ relative to the FBX). joints (skins) are not supported yet. the FBX radio button of OARConvWin is enabled (needs FBXDataTool of JunkBox_Lib)
     FBX files are output to Phantoms/ or Solids/ like the other formats
     fix the normals of the OBJ output of shells with a non-uniform scale (the normals were only rotated) (needs OBJDataTool of JunkBox_Lib)
+    report FBX output errors: a failed FBX file is not counted as converted, the CLI exits with 1 and OARConvWin shows a message (IDS_STR_ERR_OUTPUT). FBX files are written through a temporary file
+    --joint is ignored for FBX with a warning (joints/skins are not supported yet). the joints checkbox of OARConvWin is disabled for FBX
+    fix the normals of the rigged mesh attachments of the avatars with a non-uniform scale (the deform matrix was used for the normals instead of its cofactor matrix)
+    mirrored (negative scale) shells keep their mirroring in glTF/GLB, and OBJ/FBX reverse the triangle order (needs AffineTrans/OBJDataTool/FBXDataTool of JunkBox_Lib)
+    FBX files are written through an exclusively created temporary file with a random name in the output directory and replaced without removing the existing file first (MoveFileEx on Windows). an existing file is kept when the output fails. replaced files keep their permissions
+    a rigged mesh attachment whose deformation throws an exception (out of memory) is not exported, like other deformation failures
+    fix the inverse bind matrices of rigged meshes in glTF/GLB for UE (--joint) with mirrored or non-uniformly scaled and rotated prims (needs AffineTrans/GLTFDataTool of JunkBox_Lib)
+    new FBX files are created with the permission 0600 (further restricted by the umask; set it after the conversion to share them), also while they are written. an existing FBX file keeps its permission. the umask of the process is not changed (needs FBXDataTool of JunkBox_Lib)
+    the output transform of a deformed rigged mesh attachment is computed and checked before the vertices are updated, so a failure leaves the mesh unchanged (it is not exported)
 
 1.9.1
     fix Unity Editor extensions (SelectOARShader.cs etc.)

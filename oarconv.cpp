@@ -2,8 +2,8 @@
 @brief   Convert OAR Files to Collada Files
 
 @author  Fumi.Iseki and Austin Tate
-@date    2026/12/17
-@version 1.19.0
+@date    2026/12/28
+@version 1.20.0
 */
 
 #include "oarconv.h"
@@ -66,7 +66,7 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--obj"))  { format  = JBXL_3D_FORMAT_OBJ;}    // OBJデータを出力
         else if (!strcmp(argv[i], "--gltf")) { format  = JBXL_3D_FORMAT_GLTF;}   // glTFデータを出力
         else if (!strcmp(argv[i], "--glb"))  { format  = JBXL_3D_FORMAT_GLB;}    // glbデータを出力 // 未サポート
-        else if (!strcmp(argv[i], "--fbx"))  { format  = JBXL_3D_FORMAT_FBX;}    // FBXデータを出力（静的なメッシュ．スキンは未対応）
+        else if (!strcmp(argv[i], "--fbx"))  { format  = JBXL_3D_FORMAT_FBX;}    // FBXデータを出力（静的なメッシュ．スキンは未対応で，--joint は無視する）
         else if (!strcmp(argv[i], "--stl"))  { format  = JBXL_3D_FORMAT_STL_A;}  // STLデータを出力
         else if (!strcmp(argv[i], "--tga"))  { texture = JBXL_TEXTURE_TGA;}      // テクスチャとして TGA ファイルを使う
         else if (!strcmp(argv[i], "--png"))  { texture = JBXL_TEXTURE_PNG;}      // テクスチャとして PNG ファイルを使う
@@ -99,6 +99,11 @@ int main(int argc, char** argv)
     if (tscale.buf!=NULL) {
         scale = (float)atof((char*)tscale.buf);
         if (scale<=0.0f) scale = (float)TRNT_DEFAULT_TEX_SCALE;
+    }
+    if (format==JBXL_3D_FORMAT_FBX && procJoints) {
+        // FBX のジョイント（スキン）は未対応．静的なメッシュだけを出力する
+        PRINT_MESG("%s : WARNING: joints (skins) are not supported for FBX yet. --joint is ignored and static meshes are output.\n", argv[0]);
+        procJoints = false;
     }
     if (format==JBXL_3D_FORMAT_OBJ   ||
         format==JBXL_3D_FORMAT_STL_A || format==JBXL_3D_FORMAT_STL_B) procJoints = false;
@@ -148,6 +153,11 @@ int main(int argc, char** argv)
         if (stopnum!=0) {
             oar.GenerateObjectFromDataIndex(strtnum, stopnum, useBrep, (char*)cmmnd.buf);
         }
+    }
+    if (oar.GetOutputErrorNum()>0) {
+        // ファイルの出力に失敗した場合（現在は FBX だけ）は，終了コードで知らせる
+        PRINT_MESG("%s : ERROR: failed to output %d file(s)\n", argv[0], oar.GetOutputErrorNum());
+        exitcode = 1;
     }
     if (format==JBXL_3D_FORMAT_GLB) oar.RmTextureFolder();
     oar.free();
