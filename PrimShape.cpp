@@ -392,7 +392,11 @@ void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base, b
     if (base!=NULL && !baseRotationFinite) RotationFinite = false;
     affineTrans.setRotation(rots, rotx, roty, rotz);
     if (base!=NULL) {
-        affineTrans.setRotation(base->getRotation() * affineTrans.getRotation());
+        // 子プリムの回転は合成の前に正規化する．全成分が 0（要素が無い）又は有限でない場合は normalize() で単位回転になるので，
+        // ルートプリムの回転が保たれる（以前は合成した回転が 0 になり，成分による変換では座標が 0 に潰れていた）．
+        Quaternion<double> crot = affineTrans.getRotation();
+        crot.normalize();
+        affineTrans.setRotation(base->getRotation() * crot);
     }
     
     double sclx = (double)get_xml_float_content_bystr(xml, "<Scale><X>");
