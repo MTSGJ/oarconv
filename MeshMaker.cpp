@@ -819,7 +819,8 @@ SkinJointDataFromLLMesh() の処理のうち，XML からの読み出しの部�
 
 @param skin スキン情報の XML．
 
-@return  生成した SkinJointData へのポインタ．joint_names が無い場合は NULL．
+@return  生成した SkinJointData へのポインタ．joint_names が無い場合は NULL．@n
+         行列を確保できなかった場合，その行列はエラー状態 (AffineTrans::is_error()) になる（出力側で無効なスキンデータとして扱う）．
 */
 SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
 {
@@ -960,6 +961,16 @@ SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
             }
         }
         skin_joint->alt_inverse_bind[jnt].computeComponents();
+    }
+    // 行列の要素を設定できない場合 (行列を確保できない) は，その行列がエラー状態 (is_error()) になる．
+    // エラー状態の行列は，DAE，glTF/GLB，FBX の出力とアバターの変形で有効なスキンデータとして扱わない．
+    bool matrix_ok = !skin_joint->bind_shape.is_error();
+    for (int jnt=0; jnt<skin_joint->num_joints; jnt++) {
+        if (skin_joint->inverse_bind!=NULL     && skin_joint->inverse_bind[jnt].is_error())     matrix_ok = false;
+        if (skin_joint->alt_inverse_bind!=NULL && skin_joint->alt_inverse_bind[jnt].is_error()) matrix_ok = false;
+    }
+    if (!matrix_ok) {
+        PRINT_MESG("JBXL::SkinJointDataFromSkinXML: ERROR: no more memory for the skin matrices. the skin data is invalid.\n");
     }
 
 /*

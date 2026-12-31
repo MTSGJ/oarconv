@@ -688,6 +688,7 @@ int  AvatarSkinDeformer::deform_body(TriPolygonData* tridata, int tri_num, SkinJ
     if ((size_t)jnum > std::vector<double>().max_size()/16) return fail("too many joints");
     if ((size_t)tri_num > std::vector<Vector<double> >().max_size()/3) return fail("too many triangles");
     double bs[4][4];
+    if (skin->bind_shape.is_error()) return fail("invalid bind shape matrix (no more memory)");
     for (int i=0; i<4; i++) for (int j=0; j<4; j++) bs[i][j] = skin->bind_shape.element(i+1, j+1);
     if (!finite_matrix(bs)) return fail("invalid bind shape matrix");
 
@@ -697,6 +698,7 @@ int  AvatarSkinDeformer::deform_body(TriPolygonData* tridata, int tri_num, SkinJ
         const char* name = skin->joint_names.get_value(j);
         if (name==NULL) return fail("invalid joint name");
         double ib[4][4], m[4][4];
+        if (skin->inverse_bind[j].is_error()) return fail("invalid inverse bind matrix (no more memory)");
         for (int r=0; r<4; r++) for (int c=0; c<4; c++) ib[r][c] = skin->inverse_bind[j].element(r+1, c+1);
         if (!finite_matrix(ib)) return fail("invalid inverse bind matrix");
         if (!avatar->getSkinningMatrix(name, ib, m)) {
@@ -1083,6 +1085,7 @@ static bool  llsd_matrix16(tXML* node, double m[16])
 // SkinJointData の行列（element(i, j)，idx = (j-1)*4 + (i-1) の順に読まれる）が，検査した値 m と同一か
 static bool  same_skin_matrix(AffineTrans<double>& mx, const double m[16])
 {
+    if (mx.is_error()) return false;        // 行列を確保できなかった (要素が失われている)
     for (int idx=0; idx<16; idx++) {
         if (mx.element(idx%4 + 1, idx/4 + 1)!=m[idx]) return false;
     }

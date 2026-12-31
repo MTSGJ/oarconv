@@ -70,13 +70,12 @@ LIB_BRP_DIR = $(LIB_DIR)/BREPLib
 
 LIB_BSC_DIR = $(LIB_DIR)/BasicLib/Lib
 LIB_EXT_DIR = $(LIB_DIR)/ExtendLib/xLib
-LIB_GRF_DIR = $(LIB_DIR)/gLib
+LIB_GRF_DIR = $(LIB_DIR)/GraphLib/gLib
 
 LIB_BSP = $(LIB_BSP_DIR)/libbasicpp.a
 LIB_EXP = $(LIB_EXP_DIR)/libextendpp.a
 LIB_GRP = $(LIB_GRP_DIR)/libgraphpp.a
 LIB_MTP = $(LIB_MTP_DIR)/libmathpp.a
-LIB_GRF = $(LIB_GRF_DIR)/libgraph.a
 LIB_MSH = $(LIB_MSH_DIR)/libmesh.a
 LIB_BRP = $(LIB_BRP_DIR)/libbrep.a
 
@@ -84,7 +83,6 @@ BLIB = -L$(LIB_BSP_DIR) -lbasicpp -lm
 MLIB = -L$(LIB_MTP_DIR) -lmathpp
 ELIB = -L$(LIB_EXP_DIR) -lextendpp
 RLIB = -L$(LIB_GRP_DIR) -lgraphpp
-GLIB = -L$(LIB_GRF_DIR) -lgraph
 PLIB = -L$(LIB_BRP_DIR) -lbrep
 HLIB = -L$(LIB_MSH_DIR) -lmesh
 
@@ -142,9 +140,6 @@ $(LIB_BSP):
 
 $(LIB_GRP):
 	(cd $(LIB_GRP_DIR) && make)
-
-$(LIB_GRF):
-	(cd $(LIB_GRF_DIR) && make)
 
 $(LIB_EXP):
 	(cd $(LIB_EXP_DIR) && make)
