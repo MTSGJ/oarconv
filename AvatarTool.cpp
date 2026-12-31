@@ -30,12 +30,13 @@ MeshObjectData として生成する．形状の計算は LindenAvatar.cpp（Sec
 アバターの形状の計算（Viewer のコードの移植）は LindenAvatar.cpp（LGPL 2.1）にある．
 
 @author  Fumi.Iseki
-@date    2026/12/29
+@date    2026/12/30
 */
 
 #include "AvatarTool.h"
 #include "GeneralTool.h"
 #include "LogDocTool.h"
+#include "image_check.h"
 
 #include <cmath>
 #include <cfloat>
@@ -43,6 +44,7 @@ MeshObjectData として生成する．形状の計算は LindenAvatar.cpp（Sec
 #include <cstring>
 #include <cerrno>
 #include <climits>
+#include <algorithm>
 #include <set>
 #include <stdexcept>
 
@@ -55,21 +57,11 @@ using namespace jbxl;
 //
 
 /**
-UUID の文字列（8-4-4-4-12 の16進数）か．ファイル名の生成に使う前に検査する．
+UUID の文字列（8-4-4-4-12 の16進数）か．ファイル名の生成に使う前に検査する．JunkBox_Lib の is_uuid_string() を呼ぶ．
 */
 bool  jbxl::isUUIDString(const char* str)
 {
-    if (str==NULL || strlen(str)!=36) return false;
-    for (int i=0; i<36; i++) {
-        char c = str[i];
-        if (i==8 || i==13 || i==18 || i==23) {
-            if (c!='-') return false;
-        }
-        else if (!((c>='0' && c<='9') || (c>='a' && c<='f') || (c>='A' && c<='F'))) {
-            return false;
-        }
-    }
-    return true;
+    return is_uuid_string(str)==TRUE;
 }
 
 
@@ -143,91 +135,41 @@ LLSD のスカラー要素（<integer>，<uuid> 等）の内容．子は内容�
 static bool  leaf_text(tXML* node, std::string& text)
 {
     text = "";
-    if (node==NULL || node->ldat.id!=XML_NAME_NODE) return false;
-    for (tXML* nd=node->next; nd!=NULL; nd=nd->ysis) {
-        if (nd->ldat.id==XML_CONTENT_NODE) {
-            if (nd->ldat.key.buf!=NULL) text += (const char*)nd->ldat.key.buf;
-        }
-        else if (nd->ldat.id==XML_COMMENT_NODE) {
-            continue;
-        }
-        else {
-            return false;
-        }
-    }
-    text = trim_string(text);
+    Buffer buf = init_Buffer();
+    if (llsd_xml_leaf_text(node, &buf)!=JBXL_NORMAL) return false;     // JunkBox_Lib llsd_tool
+    text.assign((const char*)buf.buf, (size_t)buf.vldsz);
+    free_Buffer(&buf);
     return true;
 }
 
 
-// 10進数の 32bit 整数（LLSD の integer）．文字列全体が整数でなければならない．
+// 10進数の 32bit 整数（LLSD の integer）．文字列全体が整数でなければならない（前後の空白は許す）．JunkBox_Lib の str_to_int32_strict()
 static bool  parse_int32(const std::string& str, int& val)
 {
-    std::string s = trim_string(str);
-    if (s.empty()) return false;
-    const char* p = s.c_str();
-    char* end = NULL;
-    errno = 0;
-    long long v = strtoll(p, &end, 10);
-    if (end==p || *end!='\0' || errno==ERANGE) return false;
-    if (v<INT_MIN || v>INT_MAX) return false;
-    val = (int)v;
-    return true;
+    return str_to_int32_strict(str.c_str(), &val)==TRUE;
 }
 
 
-// 有限の実数（LLSD の real または integer）．文字列全体が数値でなければならない．
+// 有限の実数（LLSD の real または integer）．文字列全体が数値でなければならない（前後の空白は許す）．JunkBox_Lib の str_to_double_finite()
 static bool  parse_real(const std::string& str, double& val)
 {
-    std::string s = trim_string(str);
-    if (s.empty()) return false;
-    const char* p = s.c_str();
-    char* end = NULL;
-    errno = 0;
-    double v = strtod(p, &end);
-    if (end==p || *end!='\0' || !std::isfinite(v)) return false;
-    val = v;
-    return true;
+    return str_to_double_finite(str.c_str(), &val)==TRUE;
 }
 
 
 /**
-厳密な Base64 のデコード．空白（改行を含む）は無視する．それ以外の文字，不正なパディングはエラー．
+厳密な Base64 のデコード．空白（' ', '\t', '\r', '\n'）は無視する．それ以外の文字，不正なパディングはエラー．
+JunkBox_Lib の decode_base64_strict() を呼ぶ．
 */
 static bool  decode_base64_strict(const std::string& str, std::vector<unsigned char>& out)
 {
     out.clear();
-    std::string s;
-    for (size_t i=0; i<str.size(); i++) {
-        if (!is_space_char(str[i])) s += str[i];
-    }
-    if (s.size()%4!=0) return false;
-
-    for (size_t i=0; i<s.size(); i+=4) {
-        int v[4];
-        int pad = 0;
-        for (int k=0; k<4; k++) {
-            char c = s[i+k];
-            if (c=='=') {
-                // パディングは最後のブロックの 3, 4 文字目のみ
-                if (i+4!=s.size() || k<2) return false;
-                v[k] = 0;
-                pad++;
-                continue;
-            }
-            if (pad>0) return false;        // パディングの後にデータ
-            if      (c>='A' && c<='Z') v[k] = c - 'A';
-            else if (c>='a' && c<='z') v[k] = c - 'a' + 26;
-            else if (c>='0' && c<='9') v[k] = c - '0' + 52;
-            else if (c=='+') v[k] = 62;
-            else if (c=='/') v[k] = 63;
-            else return false;
-        }
-        unsigned int w = (unsigned int)((v[0]<<18) | (v[1]<<12) | (v[2]<<6) | v[3]);
-        out.push_back((unsigned char)((w>>16) & 0xff));
-        if (pad<2) out.push_back((unsigned char)((w>>8) & 0xff));
-        if (pad<1) out.push_back((unsigned char)(w & 0xff));
-    }
+    if (str.size()>(size_t)INT_MAX) return false;
+    int sz = 0;
+    unsigned char* dec = ::decode_base64_strict((const unsigned char*)str.data(), (int)str.size(), &sz);
+    if (dec==NULL) return false;
+    out.assign(dec, dec + sz);
+    ::free(dec);
     return true;
 }
 
@@ -255,50 +197,12 @@ static tXML*  single_child_element(tXML* node, const char* name)
 
 
 /**
-LLSD XML の値の要素の形式の検査（再帰）．map は key と値の対で，key は重複しない．
-スカラーの要素は子に要素を持たない．
+LLSD XML の値の要素の形式の検査（JunkBox_Lib の llsd_xml_check()）．map は key と値の対で，key は重複しない．
+スカラーの要素は子に要素を持たない．入れ子の深さの上限は OART_AVATAR_MAX_LLSD_DEPTH．
 */
-static bool  valid_llsd_value(tXML* node, int depth)
+static bool  valid_llsd_value(tXML* node)
 {
-    if (node==NULL || node->ldat.id!=XML_NAME_NODE || node->ldat.key.buf==NULL) return false;
-    if (depth>OART_AVATAR_MAX_LLSD_DEPTH) return false;
-    const char* name = (const char*)node->ldat.key.buf;
-
-    if (!strcmp(name, "map") || !strcmp(name, "array")) {
-        bool map = !strcmp(name, "map");
-        std::set<std::string> keys;
-        bool expect_key = true;
-        for (tXML* nd=node->next; nd!=NULL; nd=nd->ysis) {
-            if (nd->ldat.id==XML_COMMENT_NODE) continue;
-            if (nd->ldat.id==XML_CONTENT_NODE) {
-                // 要素の間の空白以外の内容は不正
-                if (nd->ldat.key.buf!=NULL && !trim_string((const char*)nd->ldat.key.buf).empty()) return false;
-                continue;
-            }
-            if (nd->ldat.id!=XML_NAME_NODE) return false;
-            if (map && expect_key) {
-                std::string k;
-                if (!is_node(nd, "key") || !leaf_text(nd, k)) return false;
-                if (keys.find(k)!=keys.end()) return false;     // 重複するキー
-                keys.insert(k);
-                expect_key = false;
-            }
-            else {
-                if (!valid_llsd_value(nd, depth + 1)) return false;
-                expect_key = true;
-            }
-        }
-        return (!map || expect_key);        // map の最後のキーに値が無い
-    }
-
-    static const char* scalars[] = { "undef", "boolean", "integer", "real", "uuid", "string", "date", "uri", "binary", NULL };
-    for (int i=0; scalars[i]!=NULL; i++) {
-        if (!strcmp(name, scalars[i])) {
-            std::string t;
-            return leaf_text(node, t);
-        }
-    }
-    return false;
+    return llsd_xml_check(node, LLSD_CHECK_UNIQUE_KEY, OART_AVATAR_MAX_LLSD_DEPTH)==JBXL_NORMAL;
 }
 
 
@@ -328,32 +232,26 @@ static bool  llsd_uuid(tXML* node, std::string& uuid)
 }
 
 
-#define  READ_FILE_ERROR     -1      // ファイルが無い，読み込みエラー
+#define  READ_FILE_ERROR     -1      // ファイルが無い，通常のファイルでない，読み込みエラー
 #define  READ_FILE_TOO_LARGE -2      // maxsz を超える
 
-// ファイルを読み込む．成功した場合は 0
+// ファイルを読み込む．成功した場合は 0．JunkBox_Lib の read_file_limit() を呼ぶ（通常のファイルだけを読む）
 static int  read_file_data(const char* path, std::string& data, size_t maxsz)
 {
     data.clear();
-    if (path==NULL) return READ_FILE_ERROR;
-    FILE* fp = fopen(path, "rb");
-    if (fp==NULL) return READ_FILE_ERROR;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), fp))>0) {
-        data.append(buf, n);
-        if (data.size()>maxsz) {
-            fclose(fp);
-            data.clear();
-            return READ_FILE_TOO_LARGE;
-        }
+    size_t size = 0;
+    int err = JBXL_NORMAL;
+    unsigned char* buf = read_file_limit(path, maxsz, &size, &err);
+    if (buf==NULL) return (err==JBXL_TOOLS_BUFSZ_ERROR) ? READ_FILE_TOO_LARGE : READ_FILE_ERROR;
+    try {
+        data.assign((const char*)buf, size);
     }
-    bool err = (ferror(fp)!=0);
-    fclose(fp);
-    if (err) {
+    catch (...) {
+        ::free(buf);
         data.clear();
         return READ_FILE_ERROR;
     }
+    ::free(buf);
     return 0;
 }
 
@@ -531,7 +429,7 @@ bool  AvatarAppearance::readNotecard(const char* path, std::string* reason)
     tXML* llsd = single_child_element(xml, "llsd");
     tXML* map  = single_child_element(llsd, "map");
     bool ok = (llsd!=NULL && map!=NULL);
-    if (ok) ok = valid_llsd_value(map, 0);
+    if (ok) ok = valid_llsd_value(map);
     if (!ok) {
         del_all_xml(&xml);
         why = "invalid LLSD structure";
@@ -632,15 +530,9 @@ bool  jbxl::hasValidBakedAlphaChannel(const char* texture, tList* resourceList)
         int apl = -1;
         if (vp.zs==5 || vp.zs==4) apl = 3;
         else if (vp.zs==2)        apl = 1;
-        if (apl>0 && vp.gp!=NULL) {
-            int   psz = vp.xs*vp.ys;
-            uByte* pp = vp.gp + psz*apl;
-            for (int i=0; i<psz; i++) {
-                if (pp[i]!=255) {
-                    ret = true;
-                    break;
-                }
-            }
+        if (apl>0 && vp.gp!=NULL && vp.xs>0 && vp.ys>0) {
+            size_t psz = (size_t)vp.xs*(size_t)vp.ys;
+            ret = (image_plane_has_value_except(vp.gp + psz*apl, psz, 255)==TRUE);     // JunkBox_Lib
         }
         vp.free();
     }
@@ -947,129 +839,119 @@ static void  free_skin_joint(SkinJointData*& skin)
 // バイナリ LLSD の厳密な検査（メッシュファイルのスキン情報用）
 //
 // JunkBox_Lib の llsd_bin_get_real() は NaN を 0.0 にする（既存の動作）ので，XML に変換した後では NaN を検出できない．
-// そこで，XML に変換する前のバイナリ LLSD を読み，構造（型，個数，長さ，バイト境界，入れ子の深さ）と
-// 全ての real が有限であることを検査する．JunkBox_Lib の LLSD 解析は変更しない．
-//
+// そこで，XML に変換する前のバイナリ LLSD を JunkBox_Lib の llsd_bin_check() で検査する．構造（型，個数，長さ，バイト境界，
+// 入れ子の深さ）と，全ての real が有限であること，キー・文字列の埋め込み NUL と重複キーが無いことを確認する．
 // JunkBox_Lib の LLSD→XML 変換はキー，string，uri を C 文字列として扱うので，埋め込み NUL を含むものは拒否する
 // （長さ付きで検査したキー・文字列と，XML に変換された文字列が一致することを保証する）．
 // 検査に合格したスキン情報の解凍データだけを XML に変換して後段で使用する（メッシュファイルを別の解析器で読み直さない）．
 //
+// LLMesh 固有の値（ヘッダの "skin" の offset/size，スキン情報の "joint_names"）は，llsd_bin_check() のコールバック
+// （skin_header_callback()，skin_info_callback()）で，検査と同じバイト列から取り出す．
+//
 #define  LLSD_STRICT_MAX_DEPTH  32
+#define  LLSD_STRICT_FLAGS      (LLSD_CHECK_FINITE_REAL | LLSD_CHECK_NO_NUL | LLSD_CHECK_UNIQUE_KEY)
 
 struct  LLSDStrictHeader
 {
     bool  has_skin;
     int   skin_offset;
     int   skin_size;
+    bool  in_skin;              // ヘッダのルートの map の "skin" の map の中
+};
+
+struct  LLSDStrictSkin
+{
+    std::vector<std::string>* jnames;   // "joint_names" の文字列（長さ付き）
+    bool  in_jnames;            // スキン情報のルートの map の "joint_names" の array の中
+    bool  error;                // コールバックで拒否した（joint_names の要素が binary/uri，またはメモリ不足）
+    bool  dup;                  // 拒否した時点で，ルートの map に重複キーが既にあった
+    std::vector<std::string> root_keys;     // ルートの map のキー（拒否した時点の重複キーの判定用）
 };
 
 
-// key_state（llsd_strict_value() の引数）
-#define  LLSD_KS_OTHER          0   // その他
-#define  LLSD_KS_HDR_ROOT       1   // メッシュファイルのヘッダのルートの map
-#define  LLSD_KS_HDR_SKIN       2   // ヘッダの "skin" の値（map）
-#define  LLSD_KS_HDR_OFFSET     3   // "skin" の "offset"
-#define  LLSD_KS_HDR_SIZE       4   // "skin" の "size"
-#define  LLSD_KS_SKIN_ROOT      5   // スキン情報のルートの map
-#define  LLSD_KS_SKIN_JNAMES    6   // スキン情報の "joint_names" の値（array）
-#define  LLSD_KS_SKIN_JNAME     7   // "joint_names" の要素
-
-
-static bool  llsd_read_i32(const uByte* p, const uByte* end, int& v)
+// キーの一覧に重複があるか（keys は並べ替える）
+static bool  has_duplicate_key(std::vector<std::string>& keys)
 {
-    if (end - p < 4) return false;
-    unsigned int u = ((unsigned int)p[0]<<24) | ((unsigned int)p[1]<<16) | ((unsigned int)p[2]<<8) | (unsigned int)p[3];
-    v = (int)u;
-    return true;
+    std::sort(keys.begin(), keys.end());
+    return std::adjacent_find(keys.begin(), keys.end())!=keys.end();
 }
 
 
-/*
-バイナリ LLSD の値を1つ読む．成功した場合は次の位置を返す．失敗した場合は NULL．
-hdr!=NULL の場合（メッシュファイルのヘッダ），ルートの map の "skin" の offset と size を hdr に入れる．
-*/
-static const uByte*  llsd_strict_value(const uByte* p, const uByte* end, int depth, std::string& why, LLSDStrictHeader* hdr, int key_state,
-                                      std::vector<std::string>* jnames=NULL)
+static bool  llsd_key_is(const LLSDCheckEvent* ev, const char* key)
 {
-    // key_state: LLSD_KS_*．jnames!=NULL の場合（スキン情報），"joint_names" の文字列を長さ付きで jnames に入れる
-    if (depth>LLSD_STRICT_MAX_DEPTH) { why = "LLSD is too deep"; return NULL;}
-    if (p>=end) { why = "truncated LLSD"; return NULL;}
-    uByte c = *p++;
-    int n = 0;
-    switch (c) {
-      case '!': case '1': case '0':
-        return p;
-      case 'i':
-        if (!llsd_read_i32(p, end, n)) { why = "truncated LLSD integer"; return NULL;}
-        if (hdr!=NULL && key_state==LLSD_KS_HDR_OFFSET) hdr->skin_offset = n;
-        if (hdr!=NULL && key_state==LLSD_KS_HDR_SIZE)   hdr->skin_size   = n;
-        return p + 4;
-      case 'r': {
-        if (end - p < 8) { why = "truncated LLSD real"; return NULL;}
-        unsigned long long u = 0;
-        for (int i=0; i<8; i++) u = (u<<8) | (unsigned long long)p[i];
-        double d;
-        memcpy(&d, &u, sizeof(d));
-        if (!std::isfinite(d)) { why = "non-finite real (NaN or Inf) in LLSD"; return NULL;}
-        return p + 8;
-      }
-      case 'd':
-        if (end - p < 8) { why = "truncated LLSD date"; return NULL;}
-        return p + 8;
-      case 'u':
-        if (end - p < 16) { why = "truncated LLSD uuid"; return NULL;}
-        return p + 16;
-      case 's': case 'b': case 'l':
-        if (!llsd_read_i32(p, end, n) || n<0 || end - (p + 4) < n) { why = "invalid LLSD string/binary length"; return NULL;}
-        // string と uri は C 文字列として XML に変換される（binary は Base64 に変換されるので NUL を含んでもよい）
-        if (c!='b' && n>0 && memchr(p + 4, 0, (size_t)n)!=NULL) { why = "embedded NUL in LLSD string"; return NULL;}
-        if (jnames!=NULL && key_state==LLSD_KS_SKIN_JNAME) {
-            if (c!='s') { why = "joint name is not a string"; return NULL;}
-            jnames->push_back(std::string((const char*)(p + 4), (size_t)n));
-        }
-        return p + 4 + n;
-      case '[': {
-        if (!llsd_read_i32(p, end, n) || n<0 || end - (p + 4) < n) { why = "invalid LLSD array size"; return NULL;}  // 要素は1バイト以上
-        p += 4;
-        int es = (key_state==LLSD_KS_SKIN_JNAMES) ? LLSD_KS_SKIN_JNAME : LLSD_KS_OTHER;
-        for (int i=0; i<n; i++) {
-            p = llsd_strict_value(p, end, depth + 1, why, hdr, es, jnames);
-            if (p==NULL) return NULL;
-        }
-        if (p>=end || *p!=']') { why = "invalid LLSD array end"; return NULL;}
-        return p + 1;
-      }
-      case '{': {
-        if (!llsd_read_i32(p, end, n) || n<0 || end - (p + 4) < n) { why = "invalid LLSD map size"; return NULL;}
-        p += 4;
-        std::set<std::string> keys;
-        for (int i=0; i<n; i++) {
-            if (p>=end || *p!='k') { why = "invalid LLSD map key"; return NULL;}
-            int kl = 0;
-            if (!llsd_read_i32(p + 1, end, kl) || kl<0 || end - (p + 5) < kl) { why = "invalid LLSD map key length"; return NULL;}
-            // キーは C 文字列として比較・XML に変換される．埋め込み NUL を含むキーは拒否する
-            if (kl>0 && memchr(p + 5, 0, (size_t)kl)!=NULL) { why = "embedded NUL in LLSD map key"; return NULL;}
-            std::string key((const char*)(p + 5), (size_t)kl);
-            p += 5 + kl;
-            if (!keys.insert(key).second) { why = "duplicate key in LLSD map"; return NULL;}
-            int ks = LLSD_KS_OTHER;
-            if (hdr!=NULL) {
-                if (key_state==LLSD_KS_HDR_ROOT && key=="skin") { ks = LLSD_KS_HDR_SKIN; hdr->has_skin = true;}  // ルートの map の "skin"
-                else if (key_state==LLSD_KS_HDR_SKIN && key=="offset") ks = LLSD_KS_HDR_OFFSET;
-                else if (key_state==LLSD_KS_HDR_SKIN && key=="size")   ks = LLSD_KS_HDR_SIZE;
-            }
-            if (jnames!=NULL && key_state==LLSD_KS_SKIN_ROOT && key=="joint_names") ks = LLSD_KS_SKIN_JNAMES;
-            p = llsd_strict_value(p, end, depth + 1, why, hdr, ks, jnames);
-            if (p==NULL) return NULL;
-        }
-        if (p>=end || *p!='}') { why = "invalid LLSD map end"; return NULL;}
-        return p + 1;
-      }
-      default:
-        break;
+    size_t n = strlen(key);
+    return (ev->key!=NULL && ev->key_len==(int)n && !memcmp(ev->key, key, n));
+}
+
+
+static int  llsd_event_i32(const LLSDCheckEvent* ev)
+{
+    const uByte* p = ev->data;
+    unsigned int u = ((unsigned int)p[0]<<24) | ((unsigned int)p[1]<<16) | ((unsigned int)p[2]<<8) | (unsigned int)p[3];
+    return (int)u;
+}
+
+
+// ヘッダ（ルートの map）の "skin" の値の map の "offset" と "size"（integer）を取り出す
+static int  skin_header_callback(const LLSDCheckEvent* ev, void* ctx)
+{
+    LLSDStrictHeader* hdr = (LLSDStrictHeader*)ctx;
+    if (ev->depth==1 && ev->event!=LLSD_CHECK_EV_END && llsd_key_is(ev, "skin")) {
+        hdr->has_skin = true;                               // ルートの map の "skin"（値の型は問わない）
+        if (ev->event==LLSD_CHECK_EV_MAP) hdr->in_skin = true;
     }
-    why = "unknown LLSD type";
-    return NULL;
+    else if (ev->depth==1 && ev->event==LLSD_CHECK_EV_END) {
+        hdr->in_skin = false;
+    }
+    else if (hdr->in_skin && ev->depth==2 && ev->event==LLSD_CHECK_EV_VALUE && ev->marker==LLSD_MAKER_INT) {
+        if (llsd_key_is(ev, "offset")) hdr->skin_offset = llsd_event_i32(ev);
+        if (llsd_key_is(ev, "size"))   hdr->skin_size   = llsd_event_i32(ev);
+    }
+    return 0;
+}
+
+
+// スキン情報（ルートの map）の "joint_names" の array の文字列を取り出す．binary と uri の要素は拒否する（従来と同じ）
+//
+// 診断の優先順位（従来の AvatarTool と同じ）: 従来の検査はキーを読んだ時点で重複キーを報告していたので，joint_names の要素を
+// 拒否する時点でルートの map に重複キーが既にあれば，重複キーを報告する（sk->dup）．llsd_bin_check() はコールバックによる
+// 中止を重複キーで上書きしない（汎用 API の契約）ので，この優先順位はアバター固有の処理としてここで扱う．
+// 拒否の時点で開いている map はルートの map だけ（joint_names はルートの map の値の array）なので，ルートの map のキーだけを記録する．
+static int  skin_info_callback(const LLSDCheckEvent* ev, void* ctx)
+{
+    LLSDStrictSkin* sk = (LLSDStrictSkin*)ctx;
+    if (ev->depth==1 && ev->event!=LLSD_CHECK_EV_END && ev->key!=NULL) {
+        try {
+            sk->root_keys.push_back(std::string((const char*)ev->key, (size_t)ev->key_len));
+        }
+        catch (...) {
+            sk->error = true;
+            return JBXL_MALLOC_ERROR;
+        }
+    }
+    if (ev->depth==1 && ev->event==LLSD_CHECK_EV_ARRAY && llsd_key_is(ev, "joint_names")) {
+        sk->in_jnames = true;
+    }
+    else if (ev->depth==1 && ev->event==LLSD_CHECK_EV_END) {
+        sk->in_jnames = false;
+    }
+    else if (sk->in_jnames && ev->depth==2 && ev->event==LLSD_CHECK_EV_VALUE) {
+        if (ev->marker==LLSD_MAKER_BIN || ev->marker==LLSD_MAKER_URI) {
+            sk->error = true;
+            sk->dup = has_duplicate_key(sk->root_keys);
+            return JBXL_ERROR;
+        }
+        if (ev->marker==LLSD_MAKER_STR && sk->jnames!=NULL) {
+            try {
+                sk->jnames->push_back(std::string((const char*)ev->data, (size_t)ev->data_len));
+            }
+            catch (...) {
+                sk->error = true;
+                return JBXL_MALLOC_ERROR;
+            }
+        }
+    }
+    return 0;
 }
 
 
@@ -1096,9 +978,19 @@ static int  check_mesh_skin_strict(const std::string& data, std::string& why, tX
     hdr.has_skin = false;
     hdr.skin_offset = -1;
     hdr.skin_size   = -1;
-    if (data.empty() || data[0]!='{') { why = "invalid mesh header"; return SKIN_STRICT_BROKEN;}
-    const uByte* body = llsd_strict_value(top, end, 0, why, &hdr, LLSD_KS_HDR_ROOT);
-    if (body==NULL) { why = "invalid mesh header: " + why; return SKIN_STRICT_BROKEN;}
+    hdr.in_skin = false;
+    if (data.empty() || data[0]!='{' || data.size()>(size_t)INT_MAX) { why = "invalid mesh header"; return SKIN_STRICT_BROKEN;}
+    // ヘッダはファイルの先頭の LLSD の map 1つ（後続の圧縮ブロックを許す）
+    LLSDBinChecker chk;
+    llsd_bin_init_checker(&chk, LLSD_STRICT_FLAGS);
+    chk.max_depth = LLSD_STRICT_MAX_DEPTH;
+    chk.callback  = skin_header_callback;
+    chk.ctx       = &hdr;
+    if (llsd_bin_check(top, (int)data.size(), &chk)!=JBXL_NORMAL) {
+        why = std::string("invalid mesh header: ") + (chk.error!=NULL ? chk.error : "LLSD error");
+        return SKIN_STRICT_BROKEN;
+    }
+    const uByte* body = top + chk.used;
     if (!hdr.has_skin) return SKIN_STRICT_ABSENT;
     if (hdr.skin_offset<0 || hdr.skin_size<=0 || hdr.skin_offset > end - body || hdr.skin_size > end - body - hdr.skin_offset) {
         why = "invalid skin offset/size in the mesh header";
@@ -1124,16 +1016,30 @@ static int  check_mesh_skin_strict(const std::string& data, std::string& why, tX
         return SKIN_STRICT_BROKEN;
     }
     const uByte* sp = (const uByte*)dec.buf;
-    const uByte* se = sp + dec.vldsz;
-    std::string w;
     std::vector<std::string> jn;
-    const uByte* next = (*sp=='{') ? llsd_strict_value(sp, se, 0, w, NULL, LLSD_KS_SKIN_ROOT, &jn) : NULL;
-    if (next==NULL) {
+    LLSDStrictSkin sk;
+    sk.jnames    = &jn;
+    sk.in_jnames = false;
+    sk.error     = false;
+    sk.dup       = false;
+    llsd_bin_init_checker(&chk, LLSD_STRICT_FLAGS);
+    chk.max_depth = LLSD_STRICT_MAX_DEPTH;
+    chk.callback  = skin_info_callback;
+    chk.ctx       = &sk;
+    bool is_map = (*sp=='{');   // dec を解放した後は sp を参照しない
+    int cret = is_map ? llsd_bin_check(sp, dec.vldsz, &chk) : JBXL_ERROR;
+    if (cret!=JBXL_NORMAL) {
         free_Buffer(&dec);
-        why = "invalid skin data: " + (w.empty() ? std::string("not an LLSD map") : w);
+        std::string w = "not an LLSD map";
+        if (is_map && chk.error!=NULL) {
+            w = chk.error;
+            // コールバックによる中止（joint_names の要素が binary/uri）．その時点で重複キーが既にあれば重複キーを報告する（従来の順序）
+            if (sk.error && chk.canceled && cret==JBXL_ERROR) w = sk.dup ? "duplicate key in LLSD map" : "joint name is not a string";
+        }
+        why = "invalid skin data: " + w;
         return SKIN_STRICT_BROKEN;
     }
-    if (next!=se) {             // 解放前に，解凍データを全て消費したことを確認する
+    if (chk.used!=dec.vldsz) {  // 解放前に，解凍データを全て消費したことを確認する
         free_Buffer(&dec);
         why = "invalid skin data: extra data after the LLSD map";
         return SKIN_STRICT_BROKEN;

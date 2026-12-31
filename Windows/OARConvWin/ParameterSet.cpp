@@ -66,7 +66,11 @@ void  CParameterSet::readConfigFile(void)
 
 	outputEngine  = get_int_param_tList  (lt, "outputEngine", outputEngine);
     outputFormat  = get_int_param_tList  (lt, "outputFormat", outputFormat);
-	terrainScale  = get_float_param_tList(lt, "terrainScale", terrainScale);
+	{	// terrainScale は文字列全体が有限の数値であること，float への変換の前に範囲を確認する（不正な値は既定値．キーが無い場合は変えない）．他の設定値は従来どおり
+		Buffer sbuf = buffer_key_tList(lt, "terrainScale", 1);
+		if (sbuf.buf != NULL) terrainScale = jbxl::TerrainTextureScaleFromString((char*)sbuf.buf);
+		free_Buffer(&sbuf);
+	}
 	xShift        = get_float_param_tList(lt, "xShift", xShift);
 	yShift        = get_float_param_tList(lt, "yShift", yShift);
 	zShift        = get_float_param_tList(lt, "zShift", zShift);

@@ -121,7 +121,8 @@ private:
     std::vector<AvatarRequest> avatarRequests;
 
 public:
-    int    terrainNum;
+    int    terrainNum;          // 構築した TerrainTool の数（terrain の要素の数．ReadTerrainData() で決まる）
+    int    terrainExpectedNum;  // GetDataInfo() で得た地形（terrains ファイル）の予定数．ReadTerrainData() はこの数を構築する
     int    objectsNum;
     int    outputErrorNum;      // 出力に失敗した論理出力の数（全ての形式．OBJ+MTL 等も 1 と数える．ClearOutputErrorNum() で 0 にする）
 
@@ -139,6 +140,7 @@ public:
     void   free(void);
 
     void   clear_terrain(void);
+    void   clear_region_info(void); // 前回の OAR のリージョン情報（大きさ，メガリージョン，版，名前等）を init() の値に戻す
     void   clear_path(void);
     void   clear_list(void);
 
@@ -211,7 +213,7 @@ public:
     void   SetTerrainShift(Vector<float> vt) { terrainShift = vt;}
     void   SetTerrainShift(float x, float y, float z) { terrainShift.set(x, y, z);}
 
-    void   ReadTerrainData(void);
+    int    ReadTerrainData(void);       // 戻り値: JBXL_NORMAL，負数はエラー（確保失敗，構築数の不足）
     int    GenerateTerrainDataFile(void);
 
     void   SetTerrainTextureScale(float sc) { if(terrain!=NULL) for(int i=0; i<terrainNum; i++) terrain[i].set_scale((float)sc);}

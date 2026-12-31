@@ -2,7 +2,7 @@
 #include "PrimMesher.h"
 
 /**
-@brief   This is rewrite code from PrimMesher.cs of OpenSim for JunkBox_Lib.
+@brief   Rewritten from PrimMesher.cs of OpenSim for OAR Converter.
 
 @file    PrimMesher.cpp
 @author  Fumi.Iseki fumi.hax@gmail.com

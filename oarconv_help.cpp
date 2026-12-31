@@ -21,7 +21,7 @@ void  oarconv_help(FILE* fp)
     fprintf(fp, "   -o : specify output directory. default is %s\n", OART_DEFAULT_DAE_DIR);
     fprintf(fp, "   -f : specify object xml file. only specified file is converted.\n");
     fprintf(fp, "   -a : specify adding assets directories that separated by ':'. default is %s\n", OART_DEFAULT_AST_DIR);
-    fprintf(fp, "   -t : specify Terrain texture scale. default is %f\n", TRNT_DEFAULT_TEX_SCALE);
+    fprintf(fp, "   -t : specify Terrain texture scale (repeat size of the textures in meters). default is %f\n", TRNT_DEFAULT_TEX_SCALE);
     fprintf(fp, "   -c : specify external convert command from jp2 to other image. default is \"%s\"\n", OART_JP2_DECOMP_COM);
     fprintf(fp, "   -s : specify start number of xml file. default is 0.\n");
     fprintf(fp, "   -e : specify end number of xml file. count from zero. default is -1 (minus number means infinity).\n");

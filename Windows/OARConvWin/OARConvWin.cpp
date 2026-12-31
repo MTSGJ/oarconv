@@ -817,13 +817,13 @@ int   COARConvWinApp::_convertAllData()
         CMessageBoxDLG* mbox = MessageBoxDLG(IDS_STR_INFO, IDS_STR_CONV_TERRAIN, m_pMainWnd);
         if (mbox != NULL) mbox->Display();
         //
-        oarTool.ReadTerrainData();
+        int rret = oarTool.ReadTerrainData();   // 確保の失敗，構築数の不足は負数（terrainNum は構築した数）
         oarTool.SetTerrainTextureScale(appParam.terrainScale);
         num = oarTool.GenerateTerrainDataFile();
         //
         if (mbox != NULL) delete mbox;
         // 一部の地形を生成できなかった場合は知らせて，オブジェクトの変換を続ける
-        if (num < oarTool.terrainNum) {
+        if (rret < 0 || num < oarTool.terrainNum) {
             MessageBoxDLG(IDS_STR_ERROR, IDS_STR_ERR_TERRAIN, MB_OK, m_pMainWnd);
         }
     }

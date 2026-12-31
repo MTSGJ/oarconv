@@ -343,7 +343,9 @@ ContourBaseData*  jbxl::ContourBaseDataFromSculptJP2K(const char* jpegfile, int 
 
     // PNG
     if (extn!=NULL && !strcasecmp(extn, "png")) {
-        PNGImage png = readPNGFile(jpegfile);
+        PNGCheckLimit lim;
+        setOARPNGLimit(&lim);
+        PNGImage png = readPNGFileLimit(jpegfile, &lim);    // OAR の画像なので資源の制限付きで読む
         if (png.state>=0) {
             DEBUG_MODE PRINT_MESG("JBXL::ContourBaseDataFromSculptJP2K: PNG size = (%d, %d, %d)\n", png.xs, png.ys, png.col);
             grd = PNGImage2MSGraph<uByte>(png);
@@ -476,7 +478,9 @@ TriPolygonData*  jbxl::TriPolygonDataFromSculptJP2K(const char* jpegfile, int ty
 
     // PNG
     if (extn!=NULL && !strcasecmp(extn, "png")) {
-        PNGImage png = readPNGFile(jpegfile);
+        PNGCheckLimit lim;
+        setOARPNGLimit(&lim);
+        PNGImage png = readPNGFileLimit(jpegfile, &lim);    // OAR の画像なので資源の制限付きで読む
         if (png.state>=0) {
             DEBUG_MODE PRINT_MESG("JBXL::ContourBaseDataFromSculptJP2K: PNG size = (%d, %d, %d)\n", png.xs, png.ys, png.col);
             grd = PNGImage2MSGraph<uByte>(png);
@@ -677,25 +681,11 @@ XML形式に変換したスキン情報（llmeshの "skin" ブロック．llsd_b
 
 @param skin スキン情報の XML（アンカーノードでも良い）．
 @return ルートの map のノード．無い場合は NULL．
+@see llsd_xml_get_root() (JunkBox_Lib)
 */
 tXML*  jbxl::GetLLsdSkinRootMap(tXML* skin)
 {
-    if (skin==NULL) return NULL;
-    tXML* node = skin;
-    for (int i=0; i<3 && node!=NULL; i++) {
-        if (node->ldat.id==XML_NAME_NODE && node->ldat.key.buf!=NULL) {
-            if (!strcmp((const char*)node->ldat.key.buf, "map")) return node;
-            if (strcmp((const char*)node->ldat.key.buf, "llsd")) return NULL;
-        }
-        else if (node->ldat.id!=XML_ANCHOR_NODE) {
-            return NULL;
-        }
-        // アンカーまたは <llsd> の最初の子（ネームノード）
-        tXML* child = node->next;
-        while (child!=NULL && child->ldat.id!=XML_NAME_NODE) child = child->ysis;
-        node = child;
-    }
-    return NULL;
+    return llsd_xml_get_root(skin, "map");        // JunkBox_Lib llsd_tool
 }
 
 
@@ -708,28 +698,11 @@ LLSD の map（XML）の直下の子だけを調べ，<key> の内容が key と
 @param map  LLSD の map のノード．
 @param key  キー．
 @return 値の要素のノード．無い場合は NULL．
+@see llsd_xml_map_value() (JunkBox_Lib)
 */
 tXML*  jbxl::GetLLsdMapValue(tXML* map, const char* key)
 {
-    if (map==NULL || key==NULL || map->ldat.id!=XML_NAME_NODE || map->ldat.key.buf==NULL || strcmp((const char*)map->ldat.key.buf, "map")) return NULL;
-
-    tXML* kn = map->next;
-    while (kn!=NULL) {
-        if (kn->ldat.id!=XML_NAME_NODE) { kn = kn->ysis; continue;}
-        // 値（次のネームノード）
-        tXML* vn = kn->ysis;
-        while (vn!=NULL && vn->ldat.id!=XML_NAME_NODE) vn = vn->ysis;
-        if (vn==NULL) break;
-        if (kn->ldat.key.buf!=NULL && !strcmp((const char*)kn->ldat.key.buf, "key")) {
-            // <key> の内容（内容ノード 1個）
-            tXML* cn = kn->next;
-            if (cn!=NULL && cn->ysis==NULL && cn->ldat.id==XML_CONTENT_NODE && cn->ldat.key.buf!=NULL && !strcmp((const char*)cn->ldat.key.buf, key)) {
-                return vn;
-            }
-        }
-        kn = vn->ysis;
-    }
-    return NULL;
+    return llsd_xml_map_value(map, key);          // JunkBox_Lib llsd_tool
 }
 
 
@@ -748,21 +721,7 @@ static tXML*  _first_child_named(tXML* node, const char* pname, const char* name
 // ビューアーの LLVolume::unpackVolumeFacesInternal() と同じく，LOD ブロックはサブメッシュ（面）毎の map の array とする．
 static tXML*  _get_llmesh_lod_array(tXML* xml)
 {
-    tXML* node = xml;
-    for (int i=0; i<3 && node!=NULL; i++) {
-        if (node->ldat.id==XML_NAME_NODE && node->ldat.key.buf!=NULL) {
-            if (!strcmp((const char*)node->ldat.key.buf, "array")) return node;
-            if (strcmp((const char*)node->ldat.key.buf, "llsd")) return NULL;
-        }
-        else if (node->ldat.id!=XML_ANCHOR_NODE) {
-            return NULL;
-        }
-        // アンカーまたは <llsd> の最初の子（ネームノード）
-        tXML* child = node->next;
-        while (child!=NULL && child->ldat.id!=XML_NAME_NODE) child = child->ysis;
-        node = child;
-    }
-    return NULL;
+    return llsd_xml_get_root(xml, "array");       // JunkBox_Lib llsd_tool
 }
 
 

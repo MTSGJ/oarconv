@@ -3,14 +3,19 @@
 
 @file   OARTool.cpp
 @author Fumi.Iseki 
-@date   2026/12/29
+@date   2026/12/30
 */
 
 #include "OARTool.h"
+#include "tar_tool.h"
+#include "image_check.h"
 
 #include <new>
+#include <memory>
 #include <climits>
 #include <vector>
+#include <set>
+#include <string>
 #include <stdint.h>
 #include <zlib.h>
 
@@ -70,7 +75,8 @@ void  OARTool::init(void)
     procJoints      = false;
     lindenTree      = false;
     systemAvatar    = true;     // 外見ノートカードからアバターを出力する（既定）
-    terrainNum      = 0;
+    terrainNum      = 0;        // 構築した TerrainTool の数
+    terrainExpectedNum = 0;     // GetDataInfo() で得た地形の予定数
     terrain         = NULL;     // pointer to TerrainSetteings
 
     treeTool.init();
@@ -95,14 +101,18 @@ void  OARTool::free(void)
 }
 
 
+// 構築した全ての TerrainTool（terrainNum 個）を解放する．予定数（terrainExpectedNum）は変えない．
 void  OARTool::clear_terrain(void)
 {
     if (terrain!=NULL) {
-        for (int i=0; i<terrainNum; i++) terrain[i].free();
+        for (int i=0; i<terrainNum; i++) {
+            terrain[i].free();
+            terrain[i].~TerrainTool();      // placement new で構築したので，デストラクタを明示的に呼ぶ
+        }
         ::free(terrain);
         terrain = NULL;
-        terrainNum = 0;
     }
+    terrainNum = 0;
 }
 
 
@@ -141,13 +151,30 @@ void  OARTool::clear_path(void)
 
 
 //
+// OAR のファイルの一覧を解放する．予定数（terrainExpectedNum）は一覧に対応するので 0 にする．
 void  OARTool::clear_list(void)
 {
+    terrainExpectedNum = 0;
     del_tList(&settingsFiles);
     del_tList(&terrainsFiles);
     del_tList(&landdataFiles);
     del_tList(&assetsFiles);
     del_tList(&objectsFiles);
+}
+
+
+// 前回の OAR から GetDataInfo() で得たリージョン情報を init() の値に戻す（同じ OARTool で別の OAR を読む場合）．
+// 変換の設定（出力形式，周期，エンジン，地形のシフト等），パス，直前の TAR 展開の記録（tarPrefix，tarInfo）は変えない．
+void  OARTool::clear_region_info(void)
+{
+    free_Buffer(&regionName);
+    isMegaRegion = false;
+    majorVersion = 0;
+    minorVersion = 0;
+    xsize        = 256;
+    ysize        = 256;
+    waterHeight  = 20.0;
+    objectsNum   = 0;
 }
 
 
@@ -354,14 +381,7 @@ void  OARTool::ChangePathInfo(const char* oardir, const char* outdir, const char
 //
 static bool  output_dir_exist(const char* path)
 {
-    if (path==NULL || path[0]=='\0') return false;
-#ifdef WIN32
-    DWORD attr = GetFileAttributesA(path);
-    return (attr!=INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
-#else
-    struct stat st;
-    return (stat(path, &st)==0 && S_ISDIR(st.st_mode));
-#endif
+    return file_status(path, TRUE)==JBXL_FILE_STATUS_DIR;     // JunkBox_Lib
 }
 
 
@@ -430,7 +450,7 @@ minorVersion : データファイルのマイナーバージョン．
 xsize, ysize : リージョンの xyサイズ．通常 xsize, ysize は等しい．
 isMegaRegion : メガリージョンかどうか？
 objectsNum   : オブジェクト数（Terrainを除く）
-terrainNum   : Terrain (settings ファイル) の数
+terrainExpectedNum : Terrain (terrains ファイル) の数（予定数．構築した数 terrainNum は ReadTerrainData() で決まる）
 settingsFiles: Files list in settings
 terrainsFiles: Files list in terrains
 landdataFiles: Files list in landata    
@@ -446,7 +466,11 @@ regions/ 以下のディレクトリ構造及びリージョン間の相対座�
 */
 bool  OARTool::GetDataInfo()
 {
+    // 以前の OAR の状態は使わない．構築した地形，一覧（と予定数），リージョン情報を解放・初期化してから読む．
+    // 大きさやメガリージョンの記述が無い OAR では init() と同じ既定値になる（前回の OAR の値は残らない）
+    clear_terrain();
     clear_list();
+    clear_region_info();
     PRINT_MESG("OARTool::GetDataInfo: read OAR files from %s\n", pathOAR.buf);
 
     // 直前に ExtractTar() で展開したディレクトリなら，必要なデータが今回の tar から得られたことを確認する．
@@ -482,6 +506,10 @@ bool  OARTool::GetDataInfo()
             if (parse_region_size(xstrsz, &xs) && parse_region_size(ystrsz, &ys) && (long long)xs*ys<=INT_MAX/(long long)sizeof(float)) {
                 xsize = xs;
                 ysize = ys;
+                // 明示された大きさが地形の生成に対応しない場合（256m の倍数でない）．オブジェクトは変換する．地形は生成時にエラーになる
+                if (xs%TRNT_REGION_UNIT!=0 || ys%TRNT_REGION_UNIT!=0) {
+                    PRINT_MESG("OARTool::GetDataInfo: WARNING: region size (%d, %d) is not a multiple of %d m. terrain can not be generated.\n", xs, ys, TRNT_REGION_UNIT);
+                }
             }
             else {
                 PRINT_MESG("OARTool::GetDataInfo: WARNING: invalid region size [%s]. use (%d, %d)\n", xysize, xsize, ysize);
@@ -513,7 +541,10 @@ bool  OARTool::GetDataInfo()
             Buffer name = make_Buffer_bystr(get_file_name((char*)lp->ldat.val.buf));
             del_file_extension_Buffer(&name);
             lp->ldat.key = name;
-            if (snum==0) regionName = dup_Buffer(name);
+            if (snum==0) {
+                free_Buffer(&regionName);       // 念のため（開始時に clear_region_info() で解放している）
+                regionName = dup_Buffer(name);
+            }
             lp = lp->next;
             snum++;
         }
@@ -557,7 +588,7 @@ bool  OARTool::GetDataInfo()
         return false;
     }
 
-    terrainNum = tnum;      // number of terrains
+    terrainExpectedNum = tnum;  // number of terrains（予定数．構築した数 terrainNum は ReadTerrainData() で決まる）
 
     // settings と terrains は，名前順の一覧の先頭から順に組にして使う（ReadTerrainData()）．
     // 組になる名前が一致しない場合（以前の展開データが混在している場合など）は警告する．
@@ -660,7 +691,8 @@ bool  OARTool::GetDataInfo()
     del_tList(&extn);
 
     // 展開先のデータファイルの数が今回の tar より多い（以前の展開データが混ざっている）．
-    // ファイル数の比較なので，数が同じなら混在していても検出しない．
+    // tarInfo は今回書き込んだ最終パスの数（同じ名前のエントリの上書きは 1 と数える．ExtractTar()）．
+    // ファイル数の比較なので，数が同じなら混在していても検出しない（古いファイルの削除は行わない）．
     if (fromTar && (snum>tarInfo.settings || tnum>tarInfo.terrains || objectsNum>tarInfo.objects)) {
         PRINT_MESG("OARTool::GetDataInfo: WARNING: %s has more data files than the OAR file. old extracted data may be mixed.\n", (char*)pathOAR.buf);
         PRINT_MESG("OARTool::GetDataInfo: WARNING: settings: %d (OAR %d), terrains: %d (OAR %d), objects: %d (OAR %d)\n",
@@ -852,468 +884,161 @@ Buffer  OARTool::ExtractOAR(Buffer oarfile, mode_t mode)
 ///////////////////////////////////////////////////////////////////////////////////////
 // TAR
 //
-//   OARTool::CountTarFiles() と OARTool::ExtractTar() は，次の補助関数で同じ検証を行う．
-//   ファイル名に使えない文字を含むリージョン名に対応するため，独自に展開する（tar32/64.dll は使用しない）．
+//   tar の検証と展開は JunkBox_Lib の tar_tool（tar_count_files(), tar_extract_data()）で行う．
+//   ここでは，OAR 固有の処理（ファイル名の正規化，進捗表示とキャンセル，今回展開した OAR データの集計）だけを行う．
+//   ファイル名に使えない文字を含むリージョン名に対応するため，エントリ名は canonical_filename_Buffer() で正規化する．
 //
 
-#define  TAR_BLOCK_SIZE     512
-
-#define  TAR_ENTRY_READ     1       // エントリを読んだ
-#define  TAR_ENTRY_END      0       // 終端ブロックに達した
-
-#define  TAR_TYPE_FILE      0       // 通常ファイル
-#define  TAR_TYPE_DIR       1       // ディレクトリ
-#define  TAR_TYPE_LONGNAME  2       // GNU Long Link（長いファイル名）
-#define  TAR_TYPE_LONGLINK  3       // GNU Long Link（長いリンク先名）
-#define  TAR_TYPE_PAX       4       // POSIX pax 拡張ヘッダ（未対応）
-#define  TAR_TYPE_OTHER     5       // リンク，デバイスなど（未対応）
+// tar_extract_data() のコールバックに渡す情報
+typedef struct {
+    OARTarInfo* info;
+    CVCounter*  counter;
+    std::set<std::string>* seen;    // 数えた OAR データの最終パス（同じパスへの再度の書き込みを数えない）
+    bool        mem_error;          // seen の確保に失敗した（集計が不完全．ExtractTar() はエラーにする）
+} OARTarContext;
 
 
-//
-// tar の数値フィールド（8進数）を読む．
-// 先頭の空白を許し，数字の後は NUL または空白だけを許す．
-// 数字が無い，不正な文字を含む，GNU の base-256 表現（未対応）の場合は false を返す．
-//
-static bool  tar_parse_octal(const char* field, size_t length, unsigned long long* value)
-{
-    if (field==NULL || length==0 || value==NULL) return false;
-    if (((unsigned char)field[0]) & 0x80) return false;         // base-256 表現は未対応
 
-    size_t i = 0;
-    while (i<length && field[i]==' ') i++;
-    size_t start = i;
-    unsigned long long result = 0;
-    while (i<length && field[i]>='0' && field[i]<='7') {
-        if (result>(ULLONG_MAX>>3)) return false;
-        result = (result<<3) + (unsigned long long)(field[i]-'0');
-        i++;
-    }
-    if (i==start) return false;
-    while (i<length && (field[i]==' ' || field[i]=='\0')) i++;
-    if (i!=length) return false;
-
-    *value = result;
-    return true;
-}
-
-
-static bool  tar_is_zero_block(const unsigned char* block, size_t length)
-{
-    for (size_t i=0; i<length; i++) {
-        if (block[i]!='\0') return false;
-    }
-    return true;
-}
-
+// 展開したファイルの OAR データの種類
+#define  OART_TAR_DATA_NONE       0
+#define  OART_TAR_DATA_ARCHIVE    1     // archive.xml
+#define  OART_TAR_DATA_SETTINGS   2     // settings/*.xml
+#define  OART_TAR_DATA_TERRAINS   3     // terrains/*.r32
+#define  OART_TAR_DATA_OBJECTS    4     // objects/ 以下の *.xml
 
 //
-// ヘッダのチェックサムを検査する．符号なし（POSIX）と符号付き（古い実装）の和のどちらかに一致すればよい．
+// 展開したファイル（展開先からの相対パス）が，GetDataInfo() が読む OAR データならその種類を返す．
 //
-static bool  tar_check_sum(const unsigned char* block)
-{
-    Tar_Header  header;
-    memcpy(&header, block, sizeof(Tar_Header));
-
-    unsigned long long chksum = 0;
-    if (!tar_parse_octal(header.checksum, sizeof(header.checksum), &chksum)) return false;
-
-    size_t offset = (size_t)(header.checksum - (char*)&header);
-    unsigned long long usum = 0;
-    long long ssum = 0;
-    for (size_t i=0; i<TAR_BLOCK_SIZE; i++) {
-        unsigned char cc = block[i];
-        if (i>=offset && i<offset+sizeof(header.checksum)) cc = ' ';
-        usum += cc;
-        ssum += (signed char)cc;
-    }
-    if (chksum==usum) return true;
-    if (ssum>=0 && chksum==(unsigned long long)ssum) return true;
-    return false;
-}
-
-
-//
-// pos の位置の tar エントリを 1つ読む．
-// 戻り値: TAR_ENTRY_READ  エントリを読んだ．*pos は次のエントリの位置．*data はペイロードの位置，*len はその長さ．
-//         TAR_ENTRY_END   終端ブロック（全て 0 のブロック）に達した．
-//         負数            壊れたデータ．
-//
-static int  tar_next_entry(const unsigned char* buf, size_t total, size_t* pos, Tar_Header* header, size_t* data, size_t* len)
-{
-    if (buf==NULL || pos==NULL || header==NULL || data==NULL || len==NULL || *pos>total) return JBXL_ARGS_ERROR;
-
-    size_t remain = total - *pos;
-    if (remain<TAR_BLOCK_SIZE) {
-        // PRINT_MESG は if 文に展開される場合があるため，波括弧で囲む
-        if (remain==0) {
-            PRINT_MESG("OARTool: ERROR: tar end-of-archive block is not found (truncated data?)\n");
-        }
-        else {
-            PRINT_MESG("OARTool: ERROR: incomplete tar block at the end of data (%zu bytes)\n", remain);
-        }
-        return JBXL_INCOMPLETE;
-    }
-
-    const unsigned char* block = buf + *pos;
-    if (tar_is_zero_block(block, TAR_BLOCK_SIZE)) {
-        // 終端ブロック．以降は 0 のパディングのはず（GNU tar と同じく，以降のデータは無視する）
-        if (!tar_is_zero_block(block + TAR_BLOCK_SIZE, remain - TAR_BLOCK_SIZE)) {
-            PRINT_MESG("OARTool: WARNING: data after the tar end-of-archive block is ignored\n");
-        }
-        *pos = total;
-        return TAR_ENTRY_END;
-    }
-
-    if (!tar_check_sum(block)) {
-        PRINT_MESG("OARTool: ERROR: invalid tar header checksum at offset %zu\n", *pos);
-        return JBXL_ERROR;
-    }
-    memcpy(header, block, sizeof(Tar_Header));
-
-    unsigned long long size = 0;
-    if (!tar_parse_octal(header->size, sizeof(header->size), &size)) {
-        PRINT_MESG("OARTool: ERROR: invalid or unsupported size field in tar header at offset %zu\n", *pos);
-        return JBXL_ERROR;
-    }
-
-    remain -= TAR_BLOCK_SIZE;
-    if (size>(unsigned long long)remain) {
-        PRINT_MESG("OARTool: ERROR: tar entry data exceeds the end of data (%llu > %zu)\n", size, remain);
-        return JBXL_INCOMPLETE;
-    }
-    size_t dlen = (size_t)size;
-    size_t padding = (TAR_BLOCK_SIZE - dlen%TAR_BLOCK_SIZE) % TAR_BLOCK_SIZE;
-    if (padding>remain-dlen) {
-        PRINT_MESG("OARTool: ERROR: tar entry padding exceeds the end of data\n");
-        return JBXL_INCOMPLETE;
-    }
-
-    *data = *pos + TAR_BLOCK_SIZE;
-    *len  = dlen;
-    *pos  = *data + dlen + padding;
-    return TAR_ENTRY_READ;
-}
-
-
-static int  tar_entry_type(const Tar_Header* header)
-{
-    switch (header->typeflag[0]) {
-        case '\0':
-        case '0':
-        case '7': {     // 7 は contiguous file（通常ファイルとして扱う）
-            // 古い形式では名前が '/' で終わるものはディレクトリ
-            size_t nlen = strnlen(header->name, sizeof(header->name));
-            if (nlen>0 && header->name[nlen-1]=='/') return TAR_TYPE_DIR;
-            return TAR_TYPE_FILE;
-        }
-        case '5': return TAR_TYPE_DIR;
-        case 'L': return TAR_TYPE_LONGNAME;
-        case 'K': return TAR_TYPE_LONGLINK;
-        case 'x':
-        case 'g': return TAR_TYPE_PAX;
-    }
-    return TAR_TYPE_OTHER;
-}
-
-
-#ifdef WIN32
-//
-// Windows の予約デバイス名（CON, PRN, AUX, NUL, COM0-9, LPT0-9）か？ 拡張子と末尾の空白は無視して判定する．
-//
-static bool  tar_is_reserved_name(const char* name, size_t len)
-{
-    size_t n = 0;
-    while (n<len && name[n]!='.') n++;
-    while (n>0 && name[n-1]==' ') n--;
-
-    char base[5];
-    if (n<3 || n>4) return false;
-    for (size_t i=0; i<n; i++) base[i] = (char)toupper((unsigned char)name[i]);
-    base[n] = '\0';
-
-    if (n==3) {
-        if (!strcmp(base, "CON") || !strcmp(base, "PRN") || !strcmp(base, "AUX") || !strcmp(base, "NUL")) return true;
-        return false;
-    }
-    if ((!strncmp(base, "COM", 3) || !strncmp(base, "LPT", 3)) && base[3]>='0' && base[3]<='9') return true;
-    return false;
-}
-#endif
-
-
-//
-// canonical_filename_Buffer() 後のエントリ名を，展開先からの相対パスに整える．
-// '/' で区切った要素のうち，空の要素と "." は除く（先頭の '/' も除かれる）．
-// Windows では '\' も区切りとし，予約デバイス名の要素には先頭に '_' を付ける．
-// 戻り値: 1  正常．
-//         0  ".." など，ドットだけからなる 2文字以上の要素を含む（危険な名前）．
-//         JBXL_MALLOC_ERROR  メモリの確保に失敗した．
-//
-static int  tar_normalize_name(Buffer* fname)
-{
-    if (fname==NULL || fname->buf==NULL || fname->vldsz<0) return JBXL_MALLOC_ERROR;
-
-#ifdef WIN32
-    for (int i=0; i<fname->vldsz; i++) {
-        if (fname->buf[i]=='\\') fname->buf[i] = '/';
-    }
-#endif
-    Buffer out = make_Buffer(fname->vldsz + 16);
-    if (out.buf==NULL) return JBXL_MALLOC_ERROR;
-
-    int result = 1;
-    const char* pp = (const char*)fname->buf;
-    while (*pp!='\0') {
-        const char* qq = pp;
-        while (*qq!='\0' && *qq!='/') qq++;
-        size_t nn = (size_t)(qq - pp);
-        if (nn>0 && !(nn==1 && pp[0]=='.')) {
-            size_t dots = 0;
-            while (dots<nn && pp[dots]=='.') dots++;
-            if (dots==nn) {         // "..", "..." など
-                result = 0;
-                break;
-            }
-            if (out.vldsz>0 && cat_s2Buffer("/", &out)<0) result = JBXL_MALLOC_ERROR;
-#ifdef WIN32
-            if (result==1 && tar_is_reserved_name(pp, nn) && cat_s2Buffer("_", &out)<0) result = JBXL_MALLOC_ERROR;
-#endif
-            if (result==1 && cat_b2Buffer((void*)pp, &out, (int)nn)<0) result = JBXL_MALLOC_ERROR;
-            if (result!=1) break;
-        }
-        if (*qq=='\0') break;
-        pp = qq + 1;
-    }
-
-    if (result!=1) {
-        free_Buffer(&out);
-        return result;
-    }
-    free_Buffer(fname);
-    *fname = out;
-    return 1;
-}
-
-
-//
-// 展開先 base（'/' で終わる）の下の相対パス rel を，先頭の要素から調べる．
-// 戻り値: 0  問題無し（存在しない要素以降は調べない）
-//         1  既存のシンボリックリンク，ジャンクションなどのリパースポイントを経由する
-//         2  既存のファイルとディレクトリの種別が合わない
-//         3  ファイルの情報を得られない（存在しない場合を除く）
-//         JBXL_MALLOC_ERROR  メモリの確保に失敗した
-//
-static int  tar_check_existing_path(const char* base, const char* rel, bool directory)
-{
-    Buffer path = make_Buffer_bystr(base);
-    if (path.buf==NULL) return JBXL_MALLOC_ERROR;
-
-    int result = 0;
-    const char* pp = rel;
-    while (*pp!='\0' && result==0) {
-        const char* qq = pp;
-        while (*qq!='\0' && *qq!='/') qq++;
-        if (cat_b2Buffer((void*)pp, &path, (int)(qq - pp))<0) {
-            result = JBXL_MALLOC_ERROR;
-            break;
-        }
-        bool last = (*qq=='\0');
-        bool isdir = false;
-#ifdef WIN32
-        DWORD attr = GetFileAttributesA((char*)path.buf);
-        if (attr==INVALID_FILE_ATTRIBUTES) {
-            DWORD err = GetLastError();
-            if (err!=ERROR_FILE_NOT_FOUND && err!=ERROR_PATH_NOT_FOUND) result = 3;
-            break;
-        }
-        if (attr & FILE_ATTRIBUTE_REPARSE_POINT) {
-            result = 1;
-            break;
-        }
-        isdir = (attr & FILE_ATTRIBUTE_DIRECTORY) ? true : false;
-#else
-        struct stat stbuf;
-        if (lstat((char*)path.buf, &stbuf)!=0) {
-            if (errno!=ENOENT) result = 3;
-            break;
-        }
-        if (S_ISLNK(stbuf.st_mode)) {
-            result = 1;
-            break;
-        }
-        isdir = S_ISDIR(stbuf.st_mode) ? true : false;
-#endif
-        if (!last && !isdir) result = 2;
-        else if (last && isdir!=directory) result = 2;
-        if (last) break;
-        if (cat_s2Buffer("/", &path)<0) {
-            result = JBXL_MALLOC_ERROR;
-            break;
-        }
-        pp = qq + 1;
-    }
-
-    free_Buffer(&path);
-    return result;
-}
-
-
-#ifdef WIN32
-//
-// Windows のパス解釈（GetFullPathName）の後でも，path が base の内部を指しているか？
-//
-static bool  tar_is_inside_path(const char* base, const char* path)
-{
-    DWORD blen = GetFullPathNameA(base, 0, NULL, NULL);
-    DWORD plen = GetFullPathNameA(path, 0, NULL, NULL);
-    if (blen==0 || plen==0) return false;
-
-    char* fbase = (char*)malloc((size_t)blen + 2);
-    char* fpath = (char*)malloc((size_t)plen + 1);
-    bool inside = false;
-    if (fbase!=NULL && fpath!=NULL) {
-        DWORD bl = GetFullPathNameA(base, blen, fbase, NULL);
-        DWORD pl = GetFullPathNameA(path, plen, fpath, NULL);
-        if (bl>0 && bl<blen && pl>0 && pl<plen) {
-            if (fbase[bl-1]!='\\') {
-                fbase[bl++] = '\\';
-                fbase[bl] = '\0';
-            }
-            if (pl>bl && !strncmp(fpath, fbase, bl)) inside = true;
-        }
-    }
-    if (fbase!=NULL) ::free(fbase);
-    if (fpath!=NULL) ::free(fpath);
-    return inside;
-}
-#endif
-
-
-//
-// ファイルを作成して書き込む．POSIX では既存のシンボリックリンクを辿らない．
-//
-static bool  tar_write_file(const char* path, const unsigned char* buf, size_t len)
-{
-#ifdef WIN32
-    FILE* fp = fopen(path, "wb");
-    if (fp==NULL) return false;
-#else
-    int fd = open(path, O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW, 0666);
-    if (fd<0) return false;
-    FILE* fp = fdopen(fd, "wb");
-    if (fp==NULL) {
-        close(fd);
-        return false;
-    }
-#endif
-    bool ok = true;
-    if (len>0 && fwrite(buf, 1, len, fp)!=len) ok = false;
-    if (fclose(fp)!=0) ok = false;
-    return ok;
-}
-
-
-//
-// 展開したファイル（展開先からの相対パス）が，GetDataInfo() が読む OAR データなら数える．
-//
-static void  tar_count_oar_entry(const char* rel, OARTarInfo* info)
+static int  tar_oar_data_kind(const char* rel)
 {
     size_t len = strlen(rel);
     const char* slash = strchr(rel, '/');
 
     if (slash==NULL) {
-        if (len==11 && tar_name_equal(rel, "archive.xml", 11)) info->archive = true;
-        return;
+        if (len==11 && tar_name_equal(rel, "archive.xml", 11)) return OART_TAR_DATA_ARCHIVE;
+        return OART_TAR_DATA_NONE;
     }
-    if (len<=4) return;
+    if (len<=4) return OART_TAR_DATA_NONE;
     const char* ext = rel + len - 4;
     bool one_level = (strchr(slash+1, '/')==NULL);
 
-    if (one_level && slash-rel==8 && tar_name_equal(rel, "settings", 8) && !strncasecmp(ext, ".xml", 4)) {
-        if (info->settings<INT_MAX) info->settings++;
+    if (one_level && slash-rel==8 && tar_name_equal(rel, "settings", 8) && !strncasecmp(ext, ".xml", 4)) return OART_TAR_DATA_SETTINGS;
+    if (one_level && slash-rel==8 && tar_name_equal(rel, "terrains", 8) && !strncasecmp(ext, ".r32", 4)) return OART_TAR_DATA_TERRAINS;
+    if (slash-rel==7 && tar_name_equal(rel, "objects", 7) && !strncasecmp(ext, ".xml", 4)) return OART_TAR_DATA_OBJECTS;
+    return OART_TAR_DATA_NONE;
+}
+
+
+//
+// OAR データの数を 1 増やす．
+//
+static void  tar_count_oar_entry(int kind, OARTarInfo* info)
+{
+    if      (kind==OART_TAR_DATA_ARCHIVE)  info->archive = true;
+    else if (kind==OART_TAR_DATA_SETTINGS) { if (info->settings<INT_MAX) info->settings++; }
+    else if (kind==OART_TAR_DATA_TERRAINS) { if (info->terrains<INT_MAX) info->terrains++; }
+    else if (kind==OART_TAR_DATA_OBJECTS)  { if (info->objects <INT_MAX) info->objects++;  }
+}
+
+
+// tar_extract_data() の filter_name: OAR のエントリ名を従来どおり正規化する（'/' と '\' は区切りとして残す）
+static int  tar_oar_filter_name(Buffer* fname, void* ctx)
+{
+    UNUSED(ctx);
+    canonical_filename_Buffer(fname, FALSE);
+    return 0;
+}
+
+
+// tar_extract_data() の on_entry: 今回書き込みが成功した OAR データのファイルを，最終パスごとに重複なく数える．
+// on_entry は書き込みごとに呼ばれるため，元から同じ名前のエントリ（tar の追記など）が上書きされた場合は同じ rel で複数回呼ばれる．
+// rel は tar_tool の衝突の検査と同じ最終パス（'/' 区切り）．Windows では大文字・小文字を区別しない（tar_tool と同じ）．
+// OAR データ以外のパスは記録しない．確保に失敗した場合は mem_error を設定し，以後は数えない（例外をコールバックの外に出さない）．
+static void  tar_oar_on_entry(const char* rel, int type, size_t size, void* ctx)
+{
+    UNUSED(size);
+    OARTarContext* oc = (OARTarContext*)ctx;
+    if (oc==NULL || oc->info==NULL || oc->seen==NULL || rel==NULL) return;
+    if (type!=TAR_ENTRY_TYPE_FILE || oc->mem_error) return;
+
+    int kind = tar_oar_data_kind(rel);
+    if (kind==OART_TAR_DATA_NONE) return;
+
+    bool added = false;
+    try {
+        std::string key(rel);
+#ifdef WIN32
+        for (size_t i=0; i<key.size(); i++) key[i] = (char)toupper((unsigned char)key[i]);
+#endif
+        added = oc->seen->insert(key).second;
     }
-    else if (one_level && slash-rel==8 && tar_name_equal(rel, "terrains", 8) && !strncasecmp(ext, ".r32", 4)) {
-        if (info->terrains<INT_MAX) info->terrains++;
+    catch (...) {
+        oc->mem_error = true;
+        return;
     }
-    else if (slash-rel==7 && tar_name_equal(rel, "objects", 7) && !strncasecmp(ext, ".xml", 4)) {
-        if (info->objects<INT_MAX) info->objects++;
-    }
+    if (added) tar_count_oar_entry(kind, oc->info);
+}
+
+
+#ifdef OARTOOL_TEST_HOOKS
+// 試験用（-DOARTOOL_TEST_HOOKS の場合だけ）：ExtractTar() の集計用コンテナの生成の直後に呼ぶ．
+// std::bad_alloc を投げると，コンテナの構築中の確保失敗（MSVC STL の番兵ノードの確保など）を模擬できる．
+void (*oartool_test_seen_init_hook)(void) = NULL;
+#endif
+
+
+// tar_extract_data() の on_step: 進捗表示とキャンセル（従来どおり，キャンセルを確認してから進める）
+static int  tar_oar_on_step(void* ctx)
+{
+    OARTarContext* oc = (OARTarContext*)ctx;
+    if (oc==NULL || oc->counter==NULL) return 0;
+    if (oc->counter->cancel) return 1;
+    oc->counter->StepIt();
+    return 0;
 }
 
 
 /**
 int  OARTool::CountTarFiles(Buffer dec)
 
-tar データ全体の構造を検証し，エントリ（GNU Long Link と pax 拡張ヘッダを除く）の数を返す．
-ExtractTar() の進捗表示の総数として使用できる．
+tar データ全体の構造を検証し，エントリ（GNU の長い名前と pax 拡張ヘッダを除く）の数を返す．
+ExtractTar() の進捗表示の総数として使用できる．tar_count_files()（JunkBox_Lib tar_tool）を呼ぶ．
 
-@param  dec  解凍した tar データ．
+@param  dec  解凍した tar データ．dec.state が負数（解凍エラー）の場合は JBXL_INCOMPLETE．
 @return 0以上: エントリの数．負数: 壊れたデータ，または不正な引数．
 */
 int  OARTool::CountTarFiles(Buffer dec)
 {
-    if (dec.buf==NULL || dec.vldsz<=0) return JBXL_ARGS_ERROR;
-    if (dec.state<0) {
-        PRINT_MESG("OARTool::CountTarFiles: ERROR: tar data is incomplete (gzip decode error)\n");
-        return JBXL_INCOMPLETE;
-    }
-
-    size_t total = (size_t)dec.vldsz;
-    size_t pos = 0;
-    int  num = 0;
-    bool pending_name = false;
-
-    while (true) {
-        Tar_Header header;
-        size_t data = 0, len = 0;
-        int ret = tar_next_entry(dec.buf, total, &pos, &header, &data, &len);
-        if (ret<0) return ret;
-        if (ret==TAR_ENTRY_END) break;
-
-        int type = tar_entry_type(&header);
-        if (type==TAR_TYPE_LONGNAME || type==TAR_TYPE_LONGLINK) {
-            if (strnlen((const char*)&dec.buf[data], len)==0) {
-                PRINT_MESG("OARTool::CountTarFiles: ERROR: empty GNU Long Link header\n");
-                return JBXL_ERROR;
-            }
-            if (type==TAR_TYPE_LONGNAME) pending_name = true;
-            continue;
-        }
-        if (type==TAR_TYPE_PAX) continue;
-
-        pending_name = false;
-        if (num==INT_MAX) return JBXL_ERROR;
-        num++;
-    }
-
-    if (pending_name) {
-        PRINT_MESG("OARTool::CountTarFiles: ERROR: GNU Long Link header is not followed by an entry\n");
-        return JBXL_INCOMPLETE;
-    }
-    return num;
+    return tar_count_files(dec);
 }
 
 
 /**
 int  OARTool::ExtractTar(Buffer dec, Buffer prefix, mode_t mode)
 
-tar データを prefix の下に展開する．先に CountTarFiles() で全体を検証し，壊れたデータでは何も書き込まない．
+tar データを prefix の下に展開する．tar_extract_data()（JunkBox_Lib tar_tool）を呼ぶ．
+先に全体を検証し，壊れたデータでは何も書き込まない．
 ファイル名は従来どおり canonical_filename_Buffer(&fname, FALSE) で正規化する．
 
 展開先の外を指す名前，既存のリンクを経由する名前，未対応の種別（リンク，デバイスなど）のエントリは，
 警告を出して飛ばす（エラーにはしない）．ファイルやディレクトリの作成・書き込みに失敗したエントリがあれば，
 残りのエントリを展開した後に JBXL_FILE_WRITE_ERROR を返す．
+既存の通常ファイルは置き換える（同じディレクトリの一時ファイルに書いてから rename する）．
 
 @param  dec     解凍した tar データ．
-@param  prefix  展開先のディレクトリ．
-@param  mode    作成するディレクトリのモード．
+@param  prefix  展開先のディレクトリ（無ければ作成する）．
+@param  mode    作成するディレクトリのモード．ファイルは mode & 0666 で作成する．
 @retval JBXL_NORMAL            正常終了．
 @retval JBXL_CANCEL            キャンセルされた．
 @retval JBXL_FILE_WRITE_ERROR  作成・書き込みに失敗したエントリがある．
-@retval JBXL_MALLOC_ERROR      メモリの確保に失敗した．展開を中止した（途中までのファイルは残る）．
-@retval その他の負数           不正な引数，壊れたデータなど．何も書き込んでいない．
+@retval JBXL_MALLOC_ERROR      メモリの確保に失敗した．展開前の初期化（展開先のパス，集計用のコンテナ）での失敗では何も展開しない．
+                               展開中の失敗では展開を中止する（途中までのファイルは残る）．展開中の集計の記録の確保に失敗した場合は，
+                               展開を終えてから返す．
+@retval その他の負数           不正な引数，壊れたデータなど．
 
 成功した場合は，展開先と今回の tar から書き込んだ OAR データの数を記録する（GetDataInfo() で使用する）．
+OAR データの数は，書き込みの回数ではなく今回書き込んだ最終パスの数（同じ名前のエントリが複数あっても 1）．
+JBXL_MALLOC_ERROR を含めて失敗した場合は，展開先と OAR データの数を記録しない（以前の記録も消える）．
 */
 int   OARTool::ExtractTar(Buffer dec, Buffer prefix, mode_t mode)
 {
@@ -1325,200 +1050,59 @@ int   OARTool::ExtractTar(Buffer dec, Buffer prefix, mode_t mode)
         PRINT_MESG("OARTool::ExtractTar: ERROR: extract directory is not specified\n");
         return JBXL_ARGS_ERROR;
     }
-    int filenum = CountTarFiles(dec);
-    if (filenum<0) return filenum;
-
     Buffer pre_path = tar_dir_key((char*)prefix.buf);
     if (pre_path.buf==NULL) {
         PRINT_MESG("OARTool::ExtractTar: ERROR: memory allocation error\n");
         return JBXL_MALLOC_ERROR;
     }
 
-    int ret = mkdirp((char*)pre_path.buf, mode);
-    if (ret<0) {
-        PRINT_MESG("OARTool::ExtractTar: ERROR: failed to create directory %s (%d)\n", (char*)pre_path.buf, ret);
-        free_Buffer(&pre_path);
-        return JBXL_DIR_MAKE_ERROR;
-    }
-    //
-    CVCounter* counter = GetUsableGlobalCounter();
-
     OARTarInfo info;
     memset(&info, 0, sizeof(OARTarInfo));
-    Buffer long_name = init_Buffer();
-    size_t total  = (size_t)dec.vldsz;
-    size_t pos    = 0;
-    int  skipped  = 0;
-    int  failed   = 0;
-    bool canceled = false;
-    bool nomem    = false;
 
-    while (true) {
-        Tar_Header header;
-        size_t data = 0, len = 0;
-        if (tar_next_entry(dec.buf, total, &pos, &header, &data, &len)!=TAR_ENTRY_READ) break;   // 検証済み
-
-        int type = tar_entry_type(&header);
-        if (type==TAR_TYPE_LONGNAME) {
-            // GNU Long Link: 名前は '\0' で終端していない場合がある（空の名前は CountTarFiles() で拒否済み）
-            free_Buffer(&long_name);
-            long_name = set_Buffer(&dec.buf[data], (int)strnlen((const char*)&dec.buf[data], len));
-            if (long_name.buf==NULL) {
-                nomem = true;
-                break;
-            }
-            continue;
-        }
-        if (type==TAR_TYPE_LONGLINK) continue;          // リンク先の名前は使用しない
-        if (type==TAR_TYPE_PAX) {
-            PRINT_MESG("OARTool::ExtractTar: WARNING: type flag \"%c\" (POSIX pax extended header) is not supported. ignored\n", header.typeflag[0]);
-            continue;
-        }
-
-        // エントリ名
-        Buffer fname = init_Buffer();
-        bool ok = true;
-        if (long_name.buf!=NULL) {
-            fname = long_name;
-            long_name = init_Buffer();
-        }
-        else if (!memcmp(header.magic, "ustar\0", 6) && header.prefix[0]!='\0') {
-            // POSIX ustar の prefix
-            fname = set_Buffer(header.prefix, (int)strnlen(header.prefix, sizeof(header.prefix)));
-            if (fname.buf==NULL || cat_s2Buffer("/", &fname)<0) ok = false;
-            else if (cat_b2Buffer(header.name, &fname, (int)strnlen(header.name, sizeof(header.name)))<0) ok = false;
-        }
-        else {
-            // name は 100Byte 全てを使用した場合 '\0' で終端しない
-            fname = set_Buffer(header.name, (int)strnlen(header.name, sizeof(header.name)));
-            if (fname.buf==NULL) ok = false;
-        }
-        int safe = 0;
-        if (ok) {
-            canonical_filename_Buffer(&fname, FALSE);
-            safe = tar_normalize_name(&fname);
-            if (safe<0) ok = false;
-        }
-        if (!ok) {
-            free_Buffer(&fname);
-            nomem = true;
-            break;
-        }
-
-        if (type==TAR_TYPE_OTHER) {
-            PRINT_MESG("OARTool::ExtractTar: WARNING: unsupported entry type \"%c\" is skipped. [%s]\n", header.typeflag[0], (char*)fname.buf);
-            skipped++;
-        }
-        else if (safe==0) {
-            PRINT_MESG("OARTool::ExtractTar: WARNING: unsafe file name is skipped. [%s]\n", (char*)fname.buf);
-            skipped++;
-        }
-        else if (fname.vldsz<=0) {
-            if (type!=TAR_TYPE_DIR) {           // "./" などのディレクトリは展開先自身
-                PRINT_MESG("OARTool::ExtractTar: WARNING: empty file name is skipped.\n");
-                skipped++;
-            }
-        }
-        else {
-            Buffer path = dup_Buffer(pre_path);
-            if (path.buf==NULL || cat_Buffer(&fname, &path)<0) {
-                free_Buffer(&path);
-                free_Buffer(&fname);
-                nomem = true;
-                break;
-            }
-            int chk = tar_check_existing_path((char*)pre_path.buf, (char*)fname.buf, type==TAR_TYPE_DIR);
-#ifdef WIN32
-            if (chk==0 && !tar_is_inside_path((char*)pre_path.buf, (char*)path.buf)) chk = 1;
+    // 今回書き込んだ OAR データの最終パス（OAR データだけを記録する）．
+    // 空のコンテナの構築でも確保が起きる実装がある（MSVC STL の番兵ノードなど）ため，生成は try の中で行い，
+    // 失敗した場合は何も展開せずに JBXL_MALLOC_ERROR を返す．コンテナは seen が所有し，どの経路でも自動的に解放する．
+    std::unique_ptr<std::set<std::string> > seen;
+    try {
+        seen.reset(new std::set<std::string>());
+#ifdef OARTOOL_TEST_HOOKS
+        if (oartool_test_seen_init_hook!=NULL) oartool_test_seen_init_hook();
 #endif
-            if (chk<0) {
-                free_Buffer(&path);
-                free_Buffer(&fname);
-                nomem = true;
-                break;
-            }
-            else if (chk==1) {
-                PRINT_MESG("OARTool::ExtractTar: WARNING: file name via link or outside of the directory is skipped. [%s]\n", (char*)path.buf);
-                skipped++;
-            }
-            else if (chk==2) {
-                PRINT_MESG("OARTool::ExtractTar: ERROR: existing file or directory conflicts with the entry. [%s]\n", (char*)path.buf);
-                failed++;
-            }
-            else if (chk==3) {
-                PRINT_MESG("OARTool::ExtractTar: ERROR: failed to get the file information. [%s]\n", (char*)path.buf);
-                failed++;
-            }
-            else if (type==TAR_TYPE_DIR) {
-                DEBUG_MODE PRINT_MESG("OARTool::ExtractTar: Creating %s\n", (char*)path.buf);
-                if (cat_s2Buffer("/", &path)<0) {
-                    free_Buffer(&path);
-                    free_Buffer(&fname);
-                    nomem = true;
-                    break;
-                }
-                ret = mkdirp((char*)path.buf, mode);
-                if (ret<0) {
-                    PRINT_MESG("OARTool::ExtractTar: ERROR: failed to create directory %s (%d)\n", (char*)path.buf, ret);
-                    failed++;
-                }
-            }
-            else {
-                DEBUG_MODE PRINT_MESG("OARTool::ExtractTar: Extracting %s\n", (char*)path.buf);
-                // 親ディレクトリを作る（mkdirp() にはディレクトリ部分だけを渡す）
-                int idx = path.vldsz - 1;
-                while (idx>0 && path.buf[idx]!='/') idx--;
-                Buffer dir = set_Buffer(path.buf, idx + 1);
-                if (dir.buf==NULL) {
-                    free_Buffer(&path);
-                    free_Buffer(&fname);
-                    nomem = true;
-                    break;
-                }
-                ret = mkdirp((char*)dir.buf, mode);
-                if (ret<0) {
-                    PRINT_MESG("OARTool::ExtractTar: ERROR: failed to create directory %s (%d)\n", (char*)dir.buf, ret);
-                    failed++;
-                }
-                else if (!tar_write_file((char*)path.buf, &dec.buf[data], len)) {
-                    PRINT_MESG("OARTool::ExtractTar: ERROR: failed to write file %s\n", (char*)path.buf);
-                    failed++;
-                }
-                else {
-                    tar_count_oar_entry((char*)fname.buf, &info);
-                }
-                free_Buffer(&dir);
-            }
-            free_Buffer(&path);
-        }
-        free_Buffer(&fname);
-
-        if (counter!=NULL) {
-            if (counter->cancel) {
-                canceled = true;
-                break;
-            }
-            counter->StepIt();
-        }
     }
-    free_Buffer(&long_name);
-
-    if (nomem) {
-        PRINT_MESG("OARTool::ExtractTar: ERROR: memory allocation error. extracting is aborted\n");
+    catch (const std::bad_alloc&) {
+        seen.reset();
+        PRINT_MESG("OARTool::ExtractTar: ERROR: memory allocation error\n");
         free_Buffer(&pre_path);
         return JBXL_MALLOC_ERROR;
     }
-    if (skipped>0) PRINT_MESG("OARTool::ExtractTar: WARNING: %d entries are skipped\n", skipped);
-    if (canceled) {
+
+    OARTarContext ctx;
+    ctx.info      = &info;
+    ctx.counter   = GetUsableGlobalCounter();
+    ctx.seen      = seen.get();         // 所有しない
+    ctx.mem_error = false;
+
+    TarExtractOption opt;
+    tar_init_extract_option(&opt, mode);
+    opt.overwrite   = TRUE;             // OAR の再展開では既存のファイルを置き換える
+    opt.make_root   = TRUE;
+    opt.filter_name = tar_oar_filter_name;
+    opt.on_entry    = tar_oar_on_entry;
+    opt.on_step     = tar_oar_on_step;
+    opt.ctx         = &ctx;
+
+    int ret = tar_extract_data(dec, (char*)pre_path.buf, &opt);
+    if (ret<0) {
         free_Buffer(&pre_path);
-        return JBXL_CANCEL;
+        return ret;
     }
-    if (counter!=NULL) counter->PutFill();
-    if (failed>0) {
-        PRINT_MESG("OARTool::ExtractTar: ERROR: failed to extract %d entries\n", failed);
+    if (ctx.mem_error) {
+        // 集計が不完全なので，今回の展開の情報は記録しない
+        PRINT_MESG("OARTool::ExtractTar: ERROR: memory allocation error while counting the extracted OAR data\n");
         free_Buffer(&pre_path);
-        return JBXL_FILE_WRITE_ERROR;
+        return JBXL_MALLOC_ERROR;
     }
+    if (ctx.counter!=NULL) ctx.counter->PutFill();
 
     // 成功した場合だけ，今回の展開の情報を記録する（GetDataInfo() で使用する）
     tarPrefix = pre_path;
@@ -1527,51 +1111,81 @@ int   OARTool::ExtractTar(Buffer dec, Buffer prefix, mode_t mode)
 }
 
 
-void  OARTool::ReadTerrainData(void)
-{
-    if (terrainNum==0) return;
-    // TerrainTool は仮想関数を持つので，確保した領域に placement new で構築する（代入では vptr が設定されない）．
-    // 構築した要素の数を最後に terrainNum とし，clear_terrain(), GenerateTerrainDataFile() などは構築した要素だけを操作する．
-    terrain = (TerrainTool*)malloc(terrainNum*sizeof(TerrainTool));
-    if (terrain==NULL) {
-        PRINT_MESG("OARTool::ReadTerrainData: ERROR: no more memory! (%d)\n", terrainNum);
-        terrainNum = 0;
-        return;
-    }
-    memset(terrain, 0, terrainNum*sizeof(TerrainTool));
+/**
+int  OARTool::ReadTerrainData(void)
 
-    int count  = 0;
+GetDataInfo() で得た地形（settings と terrains の組）の TerrainTool を構築して，設定と標高データを読み込む．
+呼び出す度に，以前に構築した全ての TerrainTool を解放してから，一覧の全件（予定数 terrainExpectedNum）を構築し直す．
+同じ OAR の再変換（出力形式や周期を変えた場合を含む），確保の失敗の後の再試行でも，一覧の全件を処理する．
+構築した要素の数を terrainNum とする（clear_terrain()，GenerateTerrainDataFile() などは構築した要素だけを操作する）．
+予定数は変えないので，構築した数が 0 になっても次の呼び出しで全件を再処理する．
+予定数を構築できなかった場合はエラーを返す．標高データの読み込みの失敗は，
+その地形の生成の失敗として GenerateTerrainDataFile() の戻り値に現れる．
+
+@retval JBXL_NORMAL        成功（地形が無い場合を含む）．
+@retval JBXL_MALLOC_ERROR  メモリの確保に失敗した（大きさのあふれを含む）．terrainNum は 0．
+@retval JBXL_ERROR         予定数の地形を構築できなかった（settings が足りない等）．terrainNum は構築した数．
+@retval JBXL_ARGS_ERROR    terrainExpectedNum が負数．terrainNum は 0．
+*/
+int  OARTool::ReadTerrainData(void)
+{
+    // 以前に構築した地形（再変換の場合）を全て解放する．以前の配列の解放には，以前に構築した数 terrainNum を使う
+    clear_terrain();
+
+    int expected = terrainExpectedNum;      // 予定数（GetDataInfo() で得た数．ここでは変えない）
+    if (expected==0) return JBXL_NORMAL;
+    if (expected<0) {
+        PRINT_MESG("OARTool::ReadTerrainData: ERROR: invalid number of terrains (%d)\n", expected);
+        return JBXL_ARGS_ERROR;
+    }
+
+    // TerrainTool は仮想関数を持つので，確保した領域に placement new で構築する（代入では vptr が設定されない）．
+    // size_t が 32bit の場合も考えて，乗算のあふれを先に検査する．
+    if ((size_t)expected>SIZE_MAX/sizeof(TerrainTool)) {
+        PRINT_MESG("OARTool::ReadTerrainData: ERROR: too many terrains (%d)\n", expected);
+        return JBXL_MALLOC_ERROR;
+    }
+    size_t bytes = (size_t)expected*sizeof(TerrainTool);
+    TerrainTool* tools = (TerrainTool*)malloc(bytes);
+    if (tools==NULL) {
+        PRINT_MESG("OARTool::ReadTerrainData: ERROR: no more memory! (%d)\n", expected);
+        return JBXL_MALLOC_ERROR;
+    }
+    memset((void*)tools, 0, bytes);
+    terrain    = tools;
+    terrainNum = 0;         // 構築した要素の数（構築の度に増やす．途中で失敗しても構築した要素だけを解放できる）
+
     tList* lps = settingsFiles;
     tList* lpt = terrainsFiles;
 
     if (lps!=NULL) {
-        while (count<terrainNum && lps!=NULL && lpt!=NULL) {
-            new(&terrain[count]) TerrainTool((char*)lps->ldat.key.buf, xsize, ysize);
-            terrain[count].SetEngine(engine);
-            terrain[count].SetDataFormat(dataFormat);
-            terrain[count].SetTextureFormat(textureFormat);
-            terrain[count].SetNoOffset(noOffset);
-            terrain[count].ReadSettings((char*)lps->ldat.val.buf);
-            terrain[count].ReadHeightData((char*)lpt->ldat.val.buf);
+        while (terrainNum<expected && lps!=NULL && lpt!=NULL) {
+            TerrainTool* tt = new(&terrain[terrainNum]) TerrainTool((char*)lps->ldat.key.buf, xsize, ysize);
+            terrainNum++;
+            tt->SetEngine(engine);
+            tt->SetDataFormat(dataFormat);
+            tt->SetTextureFormat(textureFormat);
+            tt->SetNoOffset(noOffset);
+            tt->ReadSettings((char*)lps->ldat.val.buf);
+            tt->ReadHeightData((char*)lpt->ldat.val.buf);
             lps = lps->next;
             lpt = lpt->next;
-            count++;
         }
     }
     else {
-        while (count<terrainNum && lpt!=NULL) {
-            new(&terrain[count]) TerrainTool((char*)lpt->ldat.key.buf, xsize, ysize);
-            terrain[count].SetEngine(engine);
-            terrain[count].SetDataFormat(dataFormat);
-            terrain[count].SetTextureFormat(textureFormat);
-            terrain[count].SetNoOffset(noOffset);
-            terrain[count].ReadHeightData((char*)lpt->ldat.val.buf);
+        while (terrainNum<expected && lpt!=NULL) {
+            TerrainTool* tt = new(&terrain[terrainNum]) TerrainTool((char*)lpt->ldat.key.buf, xsize, ysize);
+            terrainNum++;
+            tt->SetEngine(engine);
+            tt->SetDataFormat(dataFormat);
+            tt->SetTextureFormat(textureFormat);
+            tt->SetNoOffset(noOffset);
+            tt->ReadHeightData((char*)lpt->ldat.val.buf);
             lpt = lpt->next;
-            count++;
         }
     }
 
-    terrainNum = count;     // 構築した要素の数
+    int count = terrainNum;
     if (count>0) {
         waterHeight = terrain[0].water_height();
     }
@@ -1579,6 +1193,11 @@ void  OARTool::ReadTerrainData(void)
         ::free(terrain);
         terrain = NULL;
     }
+    if (count<expected) {
+        PRINT_MESG("OARTool::ReadTerrainData: ERROR: only %d of %d terrains are read (settings or terrains files are missing?)\n", count, expected);
+        return JBXL_ERROR;
+    }
+    return JBXL_NORMAL;
 }
 
 
@@ -1614,9 +1233,10 @@ int  OARTool::GenerateTerrainDataFile(void)
         int ret = JBXL_NORMAL;
         if (!stl) ret = terrain[num].GenerateTexture(assetsFiles, (char*)tex_path.buf);
         if (ret>0) {
+            // 対応しない大きさ（rnum が 0 になる 256m 未満など）を成功としない．GenerateTerrain() はその場合 0 を返す
             int rnum = terrain[num].x_region_num*terrain[num].y_region_num;
             int gnum = terrain[num].GenerateTerrain((char*)pathTRR.buf, terrainShift);
-            if (gnum==rnum) cnt++;
+            if (rnum>0 && gnum==rnum && terrain[num].IsSupportedRegionSize()) cnt++;
             else PRINT_MESG("OARTool::GenerateTerrainDataFile: ERROR: terrain %d: only %d of %d sub region meshes were generated.\n", num, gnum, rnum);
             num++;
 #ifdef WIN32
@@ -2583,441 +2203,60 @@ static bool  is_safe_command_arg(const char* str)
 //
 // 画像キャッシュ（変換後のテクスチャ）の検査
 //   ベイクテクスチャの変換結果（キャッシュ）として使えるファイルか．0バイトや途中までのファイル，壊れたファイルを正常としない．
-//   PNG: 独自の構造の検査（is_valid_png_structure()）と libpng による読み込み（check_png_by_libpng()）．
-//   TGA: ヘッダ（画像の種類とビット数の組み合わせ，大きさ）と画素データ（非圧縮の大きさ，RLE の全てのパケット）を確認する．
+//   PNG: 独自の構造の検査と libpng による読み込み（JunkBox_Lib の check_png_data()．gLib/image_check.c）．
+//   TGA: ヘッダ（画像の種類とビット数の組み合わせ，大きさ）と画素データ（非圧縮の大きさ，RLE の全てのパケット）を確認する
+//        （JunkBox_Lib の check_tga_data()）．
 //
 #define  OART_TEXFILE_MAX_SIZE  ((size_t)256*1024*1024)     ///< 検査する画像ファイルの最大サイズ
-#define  OART_TEXFILE_MAX_DIM   32768                       ///< 検査する画像の幅・高さの最大値
-#define  OART_TEXFILE_MAX_RAW   ((uint64_t)1<<32)           ///< PNG の解凍後の画像データの最大サイズ
+// 画像の幅・高さ，PNG の解凍後の大きさ，libpng の確保の上限は GeneralTool.h（OART_TEXFILE_MAX_DIM 等．setOARPNGLimit()）
 
 
-// ファイル全体を読む（max バイトより大きい場合は失敗）．ファイルサイズは読んだバイト数で決める（long/unsigned long の大きさに依存しない）
+// ファイル全体を読む（max バイトより大きい場合，通常のファイルでない場合は失敗）．JunkBox_Lib の read_file_limit()
 static bool  read_texture_file(const char* path, std::vector<unsigned char>& data, size_t max)
 {
     data.clear();
-    if (path==NULL) return false;
-    FILE* fp = fopen(path, "rb");
-    if (fp==NULL) return false;
-    unsigned char buf[65536];
+    size_t size = 0;
+    unsigned char* buf = read_file_limit(path, max, &size, NULL);
+    if (buf==NULL) return false;
     bool ok = true;
-    while (1) {
-        size_t n = fread(buf, 1, sizeof(buf), fp);
-        if (n>0) {
-            if (n>max - data.size()) { ok = false; break;}     // data.size() <= max
-            data.insert(data.end(), buf, buf + n);
-        }
-        if (n<sizeof(buf)) {
-            if (ferror(fp)) ok = false;
-            break;
-        }
+    try {
+        data.assign(buf, buf + size);
     }
-    fclose(fp);
-    if (!ok) data.clear();
+    catch (...) {
+        data.clear();
+        ok = false;
+    }
+    ::free(buf);
     return ok;
 }
 
 
-static uint32_t  be32u(const unsigned char* p)
+// PNG の検証の制限値（GeneralTool.cpp の setOARPNGLimit()．PNG の読み込みと同じ値）
+static void  texture_png_limit(PNGCheckLimit* lim)
 {
-    return ((uint32_t)p[0]<<24) | ((uint32_t)p[1]<<16) | ((uint32_t)p[2]<<8) | (uint32_t)p[3];
-}
-
-
-#ifdef ENABLE_PNG
-
-// libpng によるメモリ上の PNG の読み込み（is_valid_png_data() の第2段階）
-//
-// メモリの上限（E-03）
-// - 検査に不要な補助チャンク（tEXt，zTXt，iTXt，iCCP，sPLT 等．IHDR，PLTE，tRNS，IDAT，IEND 以外の全て）と未知のチャンクは，
-//   png_set_keep_unknown_chunks(PNG_HANDLE_CHUNK_NEVER, NULL, -1) で展開も保持もせずに読み飛ばす（CRC は libpng が確認する）．
-//   以前は zTXt 等を libpng が展開して保持するため，補助チャンク1個の上限（8MiB）を守っていても，個数に比例してメモリを使用した．
-// - libpng（と libpng が使う zlib）の確保する領域は，専用のメモリ確保関数で合計を OART_PNG_MAX_ALLOC 以下に制限する．
-//   上限を超える確保は失敗させる（libpng のエラーとなり，不正な画像として扱う）．
-//   必要量の見積り: libpng の構造体と zlib の解凍の状態（数十 KB）と，行の領域 2個（1行 最大 OART_TEXFILE_MAX_DIM x 8バイト + 1 = 256KiB 程度）．
-//   補助チャンクを読み飛ばす場合は 1MiB 程度で足りる．読み飛ばせない libpng（PNG_HANDLE_AS_UNKNOWN_SUPPORTED が無い）でも，
-//   補助チャンク1個の上限（OART_PNG_MAX_CHUNK）の展開の作業領域が確保できるように，余裕を持たせて 32MiB とする．
-// - 行の一時領域（row）は libpng の確保関数を使わずに確保し，状態の構造体（ヒープ）に置く．
-//
-// setjmp/longjmp（E-03）
-// - longjmp の後で参照する状態（行の一時領域，確保量等）は，setjmp() の前にヒープに確保した構造体に置く
-//   （setjmp() の後で値を変更した非 volatile の自動変数は，longjmp の後で不定となるため）．
-//   setjmp() の後で変更する自動変数は，longjmp の後では参照しない．
-// - setjmp() から longjmp() までの間（コールバックを含む）では，自明でないデストラクタを持つ C++ のオブジェクトを使わない．
-//
-#define  OART_PNG_MAX_CHUNK   ((size_t)8*1024*1024)        ///< 補助チャンク1個の展開の上限（png_set_chunk_malloc_max()）
-#define  OART_PNG_MAX_ALLOC   ((size_t)32*1024*1024)       ///< libpng が確保する領域の合計の上限
-
-static size_t  oart_png_max_alloc = OART_PNG_MAX_ALLOC;     // 確保の上限（単体試験で確保の失敗を試すために変数にしている）
-
-#ifndef PNG_USER_MEM_SUPPORTED
-  #error "libpng with PNG_USER_MEM_SUPPORTED is required (the memory limit of the PNG check)"
-#endif
-
-struct  OARTPngCheck
-{
-    const unsigned char* data;
-    size_t size;
-    size_t pos;
-    bool   warned;              // libpng の警告（警告も不正として扱う）
-    unsigned char* row;         // 行の一時領域（longjmp の後で解放する）
-    size_t mem_total;           // libpng が確保中の領域の合計
-    size_t mem_peak;            // mem_total の最大値（試験用）
-    bool   mem_over;            // 上限を超える確保を拒否した
-};
-
-// 確保した領域の先頭に置く大きさ（後に続く領域の境界を合わせる）
-union  OARTPngMemHead
-{
-    size_t      size;
-    long double align_ld;
-    void*       align_ptr;
-    long long   align_ll;
-};
-
-static png_voidp  oart_png_malloc(png_structp png, png_alloc_size_t size)
-{
-    OARTPngCheck* m = (OARTPngCheck*)png_get_mem_ptr(png);
-    if (m==NULL || size==0) return NULL;
-    if (m->mem_total > oart_png_max_alloc || (size_t)size > oart_png_max_alloc - m->mem_total) {
-        m->mem_over = true;
-        return NULL;
-    }
-    OARTPngMemHead* head = (OARTPngMemHead*)malloc(sizeof(OARTPngMemHead) + (size_t)size);
-    if (head==NULL) return NULL;
-    head->size = (size_t)size;
-    m->mem_total += (size_t)size;
-    if (m->mem_total > m->mem_peak) m->mem_peak = m->mem_total;
-    return (png_voidp)(head + 1);
-}
-
-static void  oart_png_free(png_structp png, png_voidp ptr)
-{
-    if (ptr==NULL) return;
-    OARTPngMemHead* head = (OARTPngMemHead*)ptr - 1;
-    OARTPngCheck* m = (OARTPngCheck*)png_get_mem_ptr(png);
-    if (m!=NULL && head->size <= m->mem_total) m->mem_total -= head->size;
-    free(head);
-}
-
-static void  oart_png_read(png_structp png, png_bytep out, png_size_t len)
-{
-    OARTPngCheck* m = (OARTPngCheck*)png_get_io_ptr(png);
-    if (m==NULL || len > m->size - m->pos) png_error(png, "read beyond the end of the data");
-    memcpy(out, m->data + m->pos, len);
-    m->pos += len;
-}
-
-static void  oart_png_error(png_structp png, png_const_charp msg)
-{
-    (void)msg;
-    png_longjmp(png, 1);
-}
-
-static void  oart_png_warning(png_structp png, png_const_charp msg)
-{
-    (void)msg;
-    OARTPngCheck* m = (OARTPngCheck*)png_get_error_ptr(png);
-    if (m!=NULL) m->warned = true;
+    setOARPNGLimit(lim);
 }
 
 
 /*
-libpng で PNG を最後まで読む（行単位．画像全体の領域は確保しない）．
-- libpng の致命的エラー（未知の必須チャンク，CRC，画像データの過不足等）と警告（benign error を含む）は全て不正とする．
-- 幅・高さの上限は OART_TEXFILE_MAX_DIM（png_set_user_limits()），補助チャンク1個の展開の上限は OART_PNG_MAX_CHUNK，
-  libpng が確保する領域の合計の上限は OART_PNG_MAX_ALLOC（上記）．
-- IHDR，PLTE，tRNS，IDAT，IEND 以外のチャンクは展開せずに読み飛ばす（上記．第1段階の is_valid_png_structure() で
-  全てのチャンクの長さと CRC，未知の必須チャンクは確認済み）．
-- 色の種類 3（パレット）は，全ての画素の色番号がパレットの個数未満であることを確認する．
-- png_read_end() で IDAT の後のチャンクまで読む．
-peak: NULL でなければ libpng が確保した領域の合計の最大値を返す（試験用）．
-*/
-static bool  check_png_by_libpng(const std::vector<unsigned char>& d, size_t* peak=NULL)
-{
-    if (peak!=NULL) *peak = 0;
-    if (d.empty()) return false;
-
-    // longjmp の後で参照する状態はヒープに置く（ポインタ m は setjmp() の後で変更しない）
-    OARTPngCheck* const m = (OARTPngCheck*)calloc(1, sizeof(OARTPngCheck));
-    if (m==NULL) return false;
-    m->data = &d[0];
-    m->size = d.size();
-
-    png_structp png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, (png_voidp)m, oart_png_error, oart_png_warning,
-                                               (png_voidp)m, oart_png_malloc, oart_png_free);
-    if (png==NULL) {
-        free(m);
-        return false;
-    }
-    png_infop info = png_create_info_struct(png);
-    png_infop einf = png_create_info_struct(png);
-    if (info==NULL || einf==NULL) {
-        png_destroy_read_struct(&png, info!=NULL ? &info : (png_infopp)NULL, einf!=NULL ? &einf : (png_infopp)NULL);
-        free(m);
-        return false;
-    }
-    // png, info, einf, m は setjmp() の後で変更しない
-    if (setjmp(png_jmpbuf(png))) {
-        png_destroy_read_struct(&png, &info, &einf);
-        if (peak!=NULL) *peak = m->mem_peak;
-        if (m->row!=NULL) free(m->row);
-        free(m);
-        return false;
-    }
-    png_set_read_fn(png, (png_voidp)m, oart_png_read);
-    png_set_user_limits(png, OART_TEXFILE_MAX_DIM, OART_TEXFILE_MAX_DIM);
-#ifdef PNG_SET_CHUNK_MALLOC_LIMIT_SUPPORTED
-    png_set_chunk_malloc_max(png, (png_alloc_size_t)OART_PNG_MAX_CHUNK);
-#endif
-#ifdef PNG_HANDLE_AS_UNKNOWN_SUPPORTED
-    // IHDR，PLTE，tRNS，IDAT，IEND 以外の既知のチャンクと未知のチャンクを読み飛ばす（未知の必須チャンクは libpng のエラー）
-    png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_NEVER, NULL, -1);
-#elif defined(PNG_SET_CHUNK_CACHE_LIMIT_SUPPORTED)
-    png_set_chunk_cache_max(png, 128);      // 保持する補助チャンクの個数の上限（合計の大きさは OART_PNG_MAX_ALLOC で制限する）
-#endif
-    png_read_info(png, info);
-
-    png_uint_32 w = 0, h = 0;
-    int depth = 0, ctype = 0, itl = 0;
-    png_get_IHDR(png, info, &w, &h, &depth, &ctype, &itl, NULL, NULL);
-    int npal = 0;
-    if (ctype==PNG_COLOR_TYPE_PALETTE) {
-        png_colorp pal = NULL;
-        if (!png_get_PLTE(png, info, &pal, &npal) || npal<=0) png_error(png, "no palette");
-    }
-    int passes = png_set_interlace_handling(png);
-    png_read_update_info(png, info);
-    png_size_t rowbytes = png_get_rowbytes(png, info);
-    if (rowbytes==0 || w==0 || h==0) png_error(png, "invalid row size");
-    m->row = (unsigned char*)calloc(rowbytes, 1);
-    if (m->row==NULL) png_error(png, "memory allocation error");
-
-    for (int p=0; p<passes; p++) {
-        for (png_uint_32 y=0; y<h; y++) {
-            png_read_row(png, (png_bytep)m->row, NULL);
-            if (ctype==PNG_COLOR_TYPE_PALETTE) {
-                // 色番号（depth ビット，上位ビットから詰められている）．インターレースの場合，まだ書かれていない画素は前の値（検査済み）か 0
-                for (png_uint_32 x=0; x<w; x++) {
-                    uint64_t bit = (uint64_t)x*(uint64_t)depth;
-                    int idx = (m->row[bit/8] >> (8 - depth - (int)(bit%8))) & ((1<<depth) - 1);
-                    if (idx>=npal) png_error(png, "palette index exceeds the number of the palette entries");
-                }
-            }
-        }
-    }
-    png_read_end(png, einf);
-
-    bool ok = !m->warned && !m->mem_over;
-    png_destroy_read_struct(&png, &info, &einf);
-    if (peak!=NULL) *peak = m->mem_peak;
-    free(m->row);
-    free(m);
-    return ok;
-}
-
-#endif  // ENABLE_PNG
-
-
-/*
-PNG の構造を検査する（第1段階．独自の検査）．
-- 署名，全てのチャンクの長さ・範囲・種類・CRC，最初のチャンクが IHDR（13バイト），最後のチャンクが IEND（0バイト）で，その後にデータが無い．
-- 未知の必須チャンク（種類の1文字目が大文字で，IHDR，PLTE，IDAT，IEND 以外）は不正とする．未知の補助チャンクは許可する．
-- IHDR の幅・高さ（1～OART_TEXFILE_MAX_DIM），ビット深度と色の種類の組み合わせ，圧縮・フィルタ・インターレースの方式．
-- PLTE（色の種類 3 では必須で，個数は 2^ビット深度 以下．0, 4 では不可．IDAT より前），IDAT は連続し，1個以上．
-- IDAT の zlib データを（一時領域だけで）解凍し，各行のフィルタの種類と，解凍後の大きさが画像の大きさと一致し，zlib データが完結していること．
-  zlib データの終わりの後の IDAT は，長さ 0 の場合だけ許可する．
-第2段階として，libpng で最後まで読み，色番号の範囲等を確認する（check_png_by_libpng()．ENABLE_PNG の場合）．
-*/
-static bool  is_valid_png_structure(const std::vector<unsigned char>& d)
-{
-    static const unsigned char sig[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
-    size_t n = d.size();
-    if (n<8 || memcmp(&d[0], sig, 8)!=0) return false;
-
-    // 行の大きさ（インターレースの場合はパス毎）
-    std::vector<uint64_t> rows, rowlen;     // パス毎の行数と 1行のバイト数（フィルタの1バイトを含む）
-    uint64_t expect = 0;
-    int  ctype = -1;
-    int  pdepth = 0;                        // ビット深度
-    bool ihdr = false, plte = false, idat = false, idat_end = false, iend = false, zend = false;
-    z_stream zs;
-    memset(&zs, 0, sizeof(zs));
-    bool zinit = false, ok = true;
-    uint64_t got = 0;
-    size_t pass = 0;
-    uint64_t row = 0, off = 0;              // 現在のパス・行・行内の位置
-
-    size_t pos = 8;
-    while (ok && pos<n) {
-        if (n - pos < 12) { ok = false; break;}
-        uint32_t len = be32u(&d[pos]);
-        if (len>0x7fffffffu || (size_t)len > n - pos - 12) { ok = false; break;}
-        const unsigned char* type = &d[pos + 4];
-        const unsigned char* data = &d[pos + 8];
-        for (int k=0; k<4; k++) {
-            if (!((type[k]>='A' && type[k]<='Z') || (type[k]>='a' && type[k]<='z'))) ok = false;
-        }
-        if (!ok) break;
-        uLong crc = crc32(0L, Z_NULL, 0);
-        crc = crc32(crc, type, (uInt)len + 4);
-        if ((uint32_t)crc!=be32u(data + len)) { ok = false; break;}
-
-        bool is_idat = (memcmp(type, "IDAT", 4)==0);
-        if (idat && !is_idat) idat_end = true;
-        if (!ihdr) {
-            if (memcmp(type, "IHDR", 4)!=0 || len!=13) { ok = false; break;}
-            uint32_t w = be32u(data), h = be32u(data + 4);
-            int depth = data[8], cmp = data[10], flt = data[11], itl = data[12];
-            ctype = data[9];
-            pdepth = depth;
-            int ch = 0;
-            switch (ctype) {
-              case 0: ch = 1; ok = (depth==1 || depth==2 || depth==4 || depth==8 || depth==16); break;
-              case 2: ch = 3; ok = (depth==8 || depth==16); break;
-              case 3: ch = 1; ok = (depth==1 || depth==2 || depth==4 || depth==8); break;
-              case 4: ch = 2; ok = (depth==8 || depth==16); break;
-              case 6: ch = 4; ok = (depth==8 || depth==16); break;
-              default: ok = false; break;
-            }
-            if (!ok || w==0 || h==0 || w>OART_TEXFILE_MAX_DIM || h>OART_TEXFILE_MAX_DIM || cmp!=0 || flt!=0 || (itl!=0 && itl!=1)) { ok = false; break;}
-            uint64_t bits = (uint64_t)ch*(uint64_t)depth;
-            static const int sr[7] = {0, 0, 4, 0, 2, 0, 1}, sc[7] = {0, 4, 0, 2, 0, 1, 0};
-            static const int ir[7] = {8, 8, 8, 4, 4, 2, 2}, ic[7] = {8, 8, 4, 4, 2, 2, 1};
-            int np = (itl==0) ? 1 : 7;
-            for (int p=0; p<np; p++) {
-                uint64_t pw = w, ph = h;
-                if (itl!=0) {
-                    pw = (w>(uint32_t)sc[p]) ? ((uint64_t)w - sc[p] + ic[p] - 1)/ic[p] : 0;
-                    ph = (h>(uint32_t)sr[p]) ? ((uint64_t)h - sr[p] + ir[p] - 1)/ir[p] : 0;
-                }
-                if (pw==0 || ph==0) continue;
-                uint64_t rl = 1 + (pw*bits + 7)/8;
-                rows.push_back(ph);
-                rowlen.push_back(rl);
-                expect += ph*rl;                // w, h <= OART_TEXFILE_MAX_DIM なので桁あふれしない
-            }
-            if (expect==0 || expect>OART_TEXFILE_MAX_RAW) { ok = false; break;}
-            if (inflateInit(&zs)!=Z_OK) { ok = false; break;}
-            zinit = true;
-            ihdr = true;
-        }
-        else if (memcmp(type, "IHDR", 4)==0) { ok = false; break;}
-        else if (!(type[0] & 0x20) && memcmp(type, "PLTE", 4)!=0 && !is_idat && memcmp(type, "IEND", 4)!=0) { ok = false; break;}    // 未知の必須チャンク
-        else if (memcmp(type, "IEND", 4)==0) {
-            if (len!=0) ok = false;
-            iend = true;
-            pos += 12;
-            break;
-        }
-        else if (memcmp(type, "PLTE", 4)==0) {
-            if (plte || idat || ctype==0 || ctype==4 || len==0 || len%3!=0 || len>768) { ok = false; break;}
-            if (ctype==3 && len/3 > (1u<<pdepth)) { ok = false; break;}    // ビット深度に対して過大なパレット
-            plte = true;
-        }
-        else if (is_idat) {
-            if (idat_end || (ctype==3 && !plte)) { ok = false; break;}      // IDAT は連続すること
-            if (zend) {                                                     // zlib データの終わりの後の IDAT は，長さ 0 の場合だけ許可する
-                if (len!=0) { ok = false; break;}
-                pos += 12;
-                continue;
-            }
-            idat = true;
-            zs.next_in  = (Bytef*)data;
-            zs.avail_in = (uInt)len;
-            while (ok && zs.avail_in>0) {
-                unsigned char out[65536];
-                zs.next_out  = out;
-                zs.avail_out = sizeof(out);
-                int zr = inflate(&zs, Z_NO_FLUSH);
-                size_t produced = sizeof(out) - zs.avail_out;
-                if (zr!=Z_OK && zr!=Z_STREAM_END) { ok = false; break;}
-                if ((uint64_t)produced > expect - got) { ok = false; break;}    // 画像の大きさを超える
-                // 各行の先頭のフィルタの種類（0～4）
-                size_t q = 0;
-                while (q<produced) {
-                    if (off==0 && out[q]>4) { ok = false; break;}
-                    uint64_t step = rowlen[pass] - off;
-                    if (step>(uint64_t)(produced - q)) step = produced - q;
-                    q += (size_t)step;
-                    off += step;
-                    if (off==rowlen[pass]) {
-                        off = 0;
-                        if (++row==rows[pass]) { row = 0; pass++;}
-                        if (pass>=rows.size() && q<produced) { ok = false; break;}
-                    }
-                }
-                got += produced;
-                if (zr==Z_STREAM_END) {
-                    zend = true;
-                    if (zs.avail_in>0) ok = false;      // zlib データの後に余分なデータ
-                    break;
-                }
-                if (produced==0 && zr==Z_OK && zs.avail_in>0 && zs.avail_out>0) { ok = false; break;}   // 進まない
-            }
-        }
-        pos += 12 + (size_t)len;
-    }
-    if (zinit) inflateEnd(&zs);
-    return (ok && ihdr && idat && iend && zend && got==expect && pos==n);
-}
-
-
-/*
-PNG を検査する．独自の構造の検査（is_valid_png_structure()）の後，libpng で最後まで読む（check_png_by_libpng()）．
+PNG を検査する．独自の構造の検査の後，libpng で最後まで読む（JunkBox_Lib の check_png_data()）．
 */
 static bool  is_valid_png_data(const std::vector<unsigned char>& d)
 {
-    if (!is_valid_png_structure(d)) return false;
-#ifdef ENABLE_PNG
-    if (!check_png_by_libpng(d)) return false;
-#endif
-    return true;
+    if (d.empty()) return false;
+    PNGCheckLimit lim;
+    texture_png_limit(&lim);
+    return check_png_data(&d[0], d.size(), &lim)==TRUE;
 }
 
 
 /*
-TGA の構造を検査する．カラーマップ無しの種類 2, 3（非圧縮），10, 11（RLE 圧縮），幅・高さ > 0．
-ビット数は，True Color（2, 10）が 16/24/32，Grayscale（3, 11）が 8/16（グレー＋アルファ．JunkBox_Lib の TGA 出力と同じ）．
-非圧縮は画素データの大きさ，RLE は全てのパケットの範囲と画素数を確認する．サイズの計算は uint64_t で行う．
-画素データの後のデータ（TGA 2.0 の拡張領域・フッタ等）は許可する．
+TGA の構造を検査する（JunkBox_Lib の check_tga_data()）．
 */
 static bool  is_valid_tga_data(const std::vector<unsigned char>& d)
 {
-    size_t n = d.size();
-    if (n<18) return false;
-    unsigned int idlen = d[0];
-    unsigned int cmap  = d[1];
-    unsigned int kind  = d[2];
-    uint64_t xs = (uint64_t)d[12] | ((uint64_t)d[13]<<8);
-    uint64_t ys = (uint64_t)d[14] | ((uint64_t)d[15]<<8);
-    unsigned int bpp = d[16];
-    if (cmap!=0 || xs==0 || ys==0) return false;
-    if (kind==2 || kind==10) {              // True Color
-        if (bpp!=16 && bpp!=24 && bpp!=32) return false;
-    }
-    else if (kind==3 || kind==11) {         // Grayscale
-        if (bpp!=8 && bpp!=16) return false;
-    }
-    else return false;
-    size_t pos = 18 + (size_t)idlen;
-    if (pos>n) return false;
-    uint64_t pixels = xs*ys;                // <= 65535*65535
-    uint64_t pbytes = bpp/8;
-    uint64_t rest = (uint64_t)(n - pos);
-    if (kind==2 || kind==3) return (pixels*pbytes <= rest);     // 非圧縮
-
-    uint64_t cnt = 0;                       // RLE
-    while (cnt<pixels) {
-        if (pos>=n) return false;
-        unsigned int c = d[pos++];
-        uint64_t k = (uint64_t)(c & 0x7f) + 1;
-        if (k>pixels - cnt) return false;   // 画素数を超えるパケット
-        uint64_t need = (c & 0x80) ? pbytes : k*pbytes;
-        if (need>(uint64_t)(n - pos)) return false;
-        pos += (size_t)need;
-        cnt += k;
-    }
-    return true;
+    if (d.empty()) return false;
+    return check_tga_data(&d[0], d.size())==TRUE;
 }
 
 
@@ -3033,21 +2272,15 @@ static bool  is_valid_texture_file(const char* path, int format)
 }
 
 
-// 1バイト以上読める通常のファイルか（通常のテクスチャのキャッシュの検査．C-04, D-03）．
-// 0バイトのファイルと読めないファイルは false（キャッシュとして使わない）．
+// 1バイト以上読める通常のファイルか（通常のテクスチャのキャッシュの検査．C-04, D-03）．JunkBox_Lib の is_nonempty_regular_file()
+// 0バイトのファイル，読めないファイル，通常のファイルでないものは false（キャッシュとして使わない）．
 static bool  is_nonempty_readable_file(const char* path)
 {
-    if (path==NULL) return false;
-    FILE* fp = fopen(path, "rb");
-    if (fp==NULL) return false;
-    int c = fgetc(fp);
-    bool ok = (c!=EOF);
-    fclose(fp);
-    return ok;
+    return is_nonempty_regular_file(path)==TRUE;
 }
 
 
-// パスの状態（D-03）．JunkBox_Lib の file_exist() は fopen() の成否なので，パスの存在の確認には使わない．
+// パスの状態（D-03）．JunkBox_Lib の file_exist() は fopen() の成否なので，パスの存在の確認には file_status() を使う．
 #define  OART_PATH_NONE     0       // 存在しない（ENOENT, ENOTDIR）
 #define  OART_PATH_FILE     1       // 通常のファイル
 #define  OART_PATH_OTHER    2       // ディレクトリ等の通常のファイルでないもの（リンク先の無いシンボリックリンクを含む）
@@ -3056,33 +2289,19 @@ static bool  is_nonempty_readable_file(const char* path)
 static int  texture_path_state(const char* path)
 {
     if (path==NULL) return OART_PATH_ERROR;
-    struct stat st;
-    errno = 0;
-    if (stat(path, &st)==0) {
-        return ((st.st_mode & S_IFMT)==S_IFREG) ? OART_PATH_FILE : OART_PATH_OTHER;
-    }
-    int err = errno;
-    if (err==ENOENT || err==ENOTDIR) {
-#ifndef WIN32
-        struct stat ls;
-        if (lstat(path, &ls)==0) return OART_PATH_OTHER;   // リンク先の無いシンボリックリンク
-#endif
-        return OART_PATH_NONE;
-    }
+    int st = file_status(path, TRUE);
+    if (st==JBXL_FILE_STATUS_NONE) return OART_PATH_NONE;
+    if (st==JBXL_FILE_STATUS_REG)  return OART_PATH_FILE;
+    if (st==JBXL_FILE_STATUS_DIR || st==JBXL_FILE_STATUS_LINK || st==JBXL_FILE_STATUS_OTHER) return OART_PATH_OTHER;
     return OART_PATH_ERROR;
 }
 
 
-// ファイルを削除する（D-03）．unlink() が成功した場合と，失敗の理由が ENOENT（存在しない）の場合だけ true．
-// 権限が無い，ディレクトリ，共有違反（Windows では EACCES）等の失敗は false．
+// ファイルを削除する（D-03）．JunkBox_Lib の remove_file_if_exist()．削除した場合と，存在しない（ENOENT）場合だけ true．
+// 権限が無い，ディレクトリ，共有違反（Windows では EACCES）等の失敗は false（errno は unlink() の値）．
 static bool  remove_texture_file(const char* path)
 {
-    if (path==NULL) return false;
-    errno = 0;
-    if (unlink(path)==0) return true;
-    int err = errno;        // unlink() の直後に保存する
-    errno = err;            // 呼び出し側でメッセージに使えるように戻す
-    return (err==ENOENT);
+    return remove_file_if_exist(path)==TRUE;
 }
 
 

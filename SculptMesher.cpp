@@ -1,5 +1,5 @@
 ﻿/**
-@brief   This is rewrite code of SculptMesh.cs of OpenSim for JunkBox_Lib.
+@brief   Rewritten from SculptMesh.cs of OpenSim for OAR Converter.
 
 @file    SculptMesher.cpp
 @author  Fumi.Iseki  iseki@solar-system.tuis.ac.jp

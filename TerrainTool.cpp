@@ -3,12 +3,14 @@
 
 @file   TerrainTool.cpp
 @author Fumi.Iseki 
-@date   2026/12/29
+@date   2026/12/30
 */
 
 #include "TerrainTool.h"
 
 #include <climits>
+#include <cfloat>
+#include <cmath>
 
 
 using namespace jbxl;
@@ -16,13 +18,11 @@ using namespace jbxl;
 
 //
 // MSGraph の確保（xs*ys*zs*sizeof(T)）と画素の添字の計算が int でオーバーフローしない画像サイズか？
+// JunkBox_Lib の isValidMSGraphSize()（MSGraph::getm() と同じ検査）．画素数 xs*ys*zs が INT_MAX 以下．
 //
 static bool  is_valid_image_size(long long xs, long long ys, long long zs)
 {
-    if (xs<=0 || ys<=0 || zs<=0) return false;
-    if (xs>INT_MAX/ys) return false;
-    if (xs*ys>INT_MAX/zs) return false;
-    return true;
+    return isValidMSGraphSize(xs, ys, zs, sizeof(uByte));
 }
 
 
@@ -52,16 +52,31 @@ void  TerrainTool::init(char* name, int xs, int ys)
     defaultTexture[2] = make_Buffer_bystr("179cdabd-398a-9b6b-1391-4dc333ba321f");      // Terrain Mountain
     defaultTexture[3] = make_Buffer_bystr("beb169c7-11ea-fff2-efe5-0f24dc881df2");      // Terrain Rock
 
-    minNW = 10.0f;
-    maxNW = 60.0f;
-    minNE = 10.0f;
-    maxNE = 60.0f;
-    minSW = 10.0f;
-    maxSW = 60.0f;
-    minSE = 10.0f;
-    maxSE = 60.0f;
+    for (int i=0; i<4; i++) {
+        startHeight[i] = TRNT_DEFAULT_START_HEIGHT;
+        heightRange[i] = TRNT_DEFAULT_HEIGHT_RANGE;
+    }
 
     waterHeight = 20.0f;
+
+    perlin_noise2d_init(&noise, TRNT_NOISE_SEED);      // 確保は行わない（失敗しない）
+    noiseEnabled  = true;
+    noiseOriginX  = 0.0;
+    noiseOriginY  = 0.0;
+    directTexture = false;
+}
+
+
+//
+// テクスチャの繰り返しの周期 (m)．0以下，有限でない場合は既定値にする．
+//
+void  TerrainTool::set_scale(float sc)
+{
+    if (!std::isfinite(sc) || sc<=0.0f) {
+        PRINT_MESG("TerrainTool::set_scale: WARNING: invalid texture scale (%f). use default value %f\n", sc, TRNT_DEFAULT_TEX_SCALE);
+        sc = (float)TRNT_DEFAULT_TEX_SCALE;
+    }
+    scale = sc;
 }
 
 
@@ -76,6 +91,48 @@ void  TerrainTool::free(void)
         free_Buffer(&texture[i]);
         free_Buffer(&defaultTexture[i]);
     }
+}
+
+
+//
+// 高度の設定（ElevationLowXX, ElevationHighXX）を読む．
+// 要素が無い場合は既定値 defval．数値でない，有限でない，float の範囲外（|val|>FLT_MAX）の場合は警告して既定値にする．
+// float への変換の前に範囲を確認する（範囲外の double から float への変換は未定義動作）．
+// 負の値，0 は有限ならそのまま返す（R が 0以下の場合の扱いは合成時に決める．ジオラマの判定で 0 を使うため）．
+//
+static float  read_elevation_setting(tXML* xml, const char* name, float defval)
+{
+    char tag[LNAME];
+    snprintf(tag, LNAME, "<RegionSettings><GroundTextures><%s>", name);
+
+    char* str = get_xml_char_content_bystr(xml, tag);
+    if (str==NULL) {
+        DEBUG_MODE PRINT_MESG("TerrainTool::ReadSettings: %s is not found. use default value %f\n", name, defval);
+        return defval;
+    }
+    double val = 0.0;
+    if (!str_to_double_finite(str, &val) || !std::isfinite(val) || val>(double)FLT_MAX || val<-(double)FLT_MAX) {
+        PRINT_MESG("TerrainTool::ReadSettings: WARNING: invalid value of %s [%s]. use default value %f\n", name, str, defval);
+        return defval;
+    }
+    return (float)val;
+}
+
+
+// 水面の高さ（WaterHeight）を読む．要素が無い場合は従来どおり 0.0（get_xml_float_content_bystr() と同じ）．
+// 文字列全体が数値でない，有限でない，float の範囲外の値は，警告して欠損と同じ 0.0 にする（負の値は有効）．
+static float  read_water_height(tXML* xml)
+{
+    const char* tag = "<RegionSettings><Terrain><WaterHeight>";
+    char* str = get_xml_char_content_bystr(xml, tag);
+    if (str==NULL) return 0.0f;
+
+    double val = 0.0;
+    if (!str_to_double_finite(str, &val) || !std::isfinite(val) || val>(double)FLT_MAX || val<-(double)FLT_MAX) {
+        PRINT_MESG("TerrainTool::ReadSettings: WARNING: invalid value of WaterHeight [%s]. use %f\n", str, (double)TRNT_INVALID_WATER_HEIGHT);
+        return TRNT_INVALID_WATER_HEIGHT;
+    }
+    return (float)val;
 }
 
 
@@ -105,78 +162,200 @@ void  TerrainTool::ReadSettings(const char* path)
         }           
     }
 
-    minNW = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationLowNW>");
-    maxNW = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationHighNW>");
-    minNE = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationLowNE>");
-    maxNE = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationHighNE>");
-    minSW = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationLowSW>");
-    maxSW = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationHighSW>");
-    minSE = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationLowSE>");
-    maxSE = get_xml_float_content_bystr(xml, "<RegionSettings><GroundTextures><ElevationHighSE>");
-    waterHeight = get_xml_float_content_bystr(xml, "<RegionSettings><Terrain><WaterHeight>");
+    // OpenSim は ElevationLowXX を TerrainStartHeight（開始高度 L），ElevationHighXX を TerrainHeightRange（高度範囲 R）として
+    // そのまま Viewer に送る（RegionSettingsSerializer.cs, LLClientView.cs）．R は High - Low ではない．
+    startHeight[TRNT_CORNER_SW] = read_elevation_setting(xml, "ElevationLowSW",  TRNT_DEFAULT_START_HEIGHT);
+    startHeight[TRNT_CORNER_SE] = read_elevation_setting(xml, "ElevationLowSE",  TRNT_DEFAULT_START_HEIGHT);
+    startHeight[TRNT_CORNER_NW] = read_elevation_setting(xml, "ElevationLowNW",  TRNT_DEFAULT_START_HEIGHT);
+    startHeight[TRNT_CORNER_NE] = read_elevation_setting(xml, "ElevationLowNE",  TRNT_DEFAULT_START_HEIGHT);
+    heightRange[TRNT_CORNER_SW] = read_elevation_setting(xml, "ElevationHighSW", TRNT_DEFAULT_HEIGHT_RANGE);
+    heightRange[TRNT_CORNER_SE] = read_elevation_setting(xml, "ElevationHighSE", TRNT_DEFAULT_HEIGHT_RANGE);
+    heightRange[TRNT_CORNER_NW] = read_elevation_setting(xml, "ElevationHighNW", TRNT_DEFAULT_HEIGHT_RANGE);
+    heightRange[TRNT_CORNER_NE] = read_elevation_setting(xml, "ElevationHighNE", TRNT_DEFAULT_HEIGHT_RANGE);
+    waterHeight = read_water_height(xml);
 
     del_all_xml(&xml);
     return;
 }
 
 
-//
-void  TerrainTool::ReadHeightData(const char* path)
+/**
+int  TerrainTool::ReadHeightData(const char* path)
+
+標高データ（r32．xsize x ysize の float，南の行から）を読み込む．
+読み込みを始める前に，以前の標高データを破棄する．失敗した場合は標高データが空のままになり，
+GenerateTexture()，GenerateTerrain() は地形を生成しない（以前のデータで生成しない）．
+
+@retval JBXL_NORMAL           成功．
+@retval JBXL_ARGS_ERROR       path が NULL．
+@retval JBXL_FILE_READ_ERROR  ファイルが無い，大きさが合わない，読み込みエラー，途中で終わった，読み込み中に大きくなった．
+@retval JBXL_FILE_OPEN_ERROR  ファイルを開けない．
+@retval JBXL_MALLOC_ERROR     メモリの確保に失敗した．
+@retval JBXL_ERROR            有限でない標高（NaN, Inf）がある．
+*/
+int  TerrainTool::ReadHeightData(const char* path)
 {
-    if (path==NULL) return;
+    // 以前の標高データは使わない（失敗した場合は空のまま）
+    r32.free();
+
+    if (path==NULL) {
+        PRINT_MESG("ReadHeightData: ERROR: no terrain file is specified!\n");
+        return JBXL_ARGS_ERROR;
+    }
 
     // ファイル長は file_size() の型（unsigned long）のまま判定する．-1, -2 はエラー
     unsigned long sz = file_size(path);
     if (sz==0 || sz==(unsigned long)-1 || sz==(unsigned long)-2) {
         PRINT_MESG("ReadHeightData: ERROR: file read error! [%s]\n", path);
-        return;
+        return JBXL_FILE_READ_ERROR;
     }
     if (!is_valid_image_size(xsize, ysize, (long long)sizeof(float)) ||
         (unsigned long long)sz!=(unsigned long long)xsize*(unsigned long long)ysize*sizeof(float)) {
         PRINT_MESG("ReadHeightData: ERROR: file size missmatch %lu != %dx%dx4 [%s]\n", sz, xsize, ysize, path);
-        return;
+        return JBXL_FILE_READ_ERROR;
     }
 
     DEBUG_MODE PRINT_MESG("ReadHeightData: reading terrain r32 file %s\n", path);
     FILE* fp = fopen(path, "rb");
-    if (fp!=NULL) {
-        if (!r32.isNull()) r32.free();
-        r32.getm(xsize, ysize);
-        if (r32.isNull()) {
-            fclose(fp);
-            return;
-        }
-        size_t rs = fread(r32.gp, (size_t)r32.xs*(size_t)r32.ys*sizeof(float), 1, fp);
-        bool extra = (rs==1 && fgetc(fp)!=EOF);     // 確認後にファイルが変わった場合
+    if (fp==NULL) {
+        PRINT_MESG("ReadHeightData: ERROR: file open error! [%s]\n", path);
+        return JBXL_FILE_OPEN_ERROR;
+    }
+    r32.getm(xsize, ysize);
+    if (r32.isNull()) {
+        PRINT_MESG("ReadHeightData: ERROR: no more memory! (%d, %d) [%s]\n", xsize, ysize, path);
         fclose(fp);
-        if (rs!=1 || extra) {
-            PRINT_MESG("ReadHeightData: ERROR: file read error! [%s]\n", path);
-            r32.free();
-        }
+        return JBXL_MALLOC_ERROR;
+    }
+    size_t rs = fread(r32.gp, (size_t)r32.xs*(size_t)r32.ys*sizeof(float), 1, fp);
+    bool rerr  = (ferror(fp)!=0);
+    bool extra = (rs==1 && fgetc(fp)!=EOF);     // 確認後にファイルが大きくなった場合
+    if (!rerr) rerr = (ferror(fp)!=0);
+    fclose(fp);
+    if (rs!=1 || extra || rerr) {
+        if (rerr)       PRINT_MESG("ReadHeightData: ERROR: file read error! [%s]\n", path);
+        else if (extra) PRINT_MESG("ReadHeightData: ERROR: file size is changed while reading! [%s]\n", path);
+        else            PRINT_MESG("ReadHeightData: ERROR: unexpected end of file! [%s]\n", path);
+        r32.free();
+        return JBXL_FILE_READ_ERROR;
     }
 
-    return;
+    // 有限でない標高（NaN, Inf）は不正なデータとする（地形もテクスチャも生成しない）
+    long long num = (long long)r32.xs*(long long)r32.ys;
+    for (long long i=0; i<num; i++) {
+        if (!std::isfinite(r32.gp[i])) {
+            PRINT_MESG("ReadHeightData: ERROR: invalid height data (not finite) at (%lld, %lld) [%s]\n", i%r32.xs, i/r32.xs, path);
+            r32.free();
+            return JBXL_ERROR;
+        }
+    }
+    return JBXL_NORMAL;
 }
 
 
 //
-TerrainTexWeight  TerrainTool::GetTextureWeight(int x, int y)
+// 地形の生成に対応するリージョンの大きさか（256m 単位の正方形・矩形．x_region_num, y_region_num と整合していること）．
+// 256m の倍数でない大きさ（256m 未満を含む）は，サブリージョンの分割とテクスチャの画素の位置が対応しないので生成しない．
+//
+bool  TerrainTool::IsSupportedRegionSize(void)
 {
-    float h = height(x, y);
-    float alph = (float)x/xsize;
-    float beta = (float)y/ysize;
+    if (xsize<TRNT_REGION_UNIT || ysize<TRNT_REGION_UNIT) return false;
+    if (xsize%TRNT_REGION_UNIT!=0 || ysize%TRNT_REGION_UNIT!=0) return false;
+    if (x_region_num!=xsize/TRNT_REGION_UNIT || y_region_num!=ysize/TRNT_REGION_UNIT) return false;
+    return true;
+}
 
-    TerrainTexWeight nw = GetTerrainBaseTextureWeight(h, minNW, maxNW);
-    TerrainTexWeight ne = GetTerrainBaseTextureWeight(h, minNE, maxNE);
-    TerrainTexWeight sw = GetTerrainBaseTextureWeight(h, minSW, maxSW);
-    TerrainTexWeight se = GetTerrainBaseTextureWeight(h, minSE, maxSE);
 
-    TerrainTexWeight tweight;
-    for (int i=0; i<4; i++) {
-        tweight.w[i] = (1.0f-alph)*(1.0f-beta)*sw.w[i] + alph*(1.0f-beta)*se.w[i] + (1.0f-alph)*beta*nw.w[i] + alph*beta*ne.w[i];
+//
+// 地形を生成できる状態か（対応する大きさで，大きさの合う標高データを読み込んでいる）．できない場合はエラーを表示する．
+//
+bool  TerrainTool::CheckTerrainData(const char* func)
+{
+    if (!IsSupportedRegionSize()) {
+        PRINT_MESG("%s: ERROR: unsupported region size (%d, %d). the size must be a multiple of %d m. terrain is not generated.\n", func, xsize, ysize, TRNT_REGION_UNIT);
+        return false;
+    }
+    if (r32.isNull() || r32.xs!=xsize || r32.ys!=ysize) {
+        PRINT_MESG("%s: ERROR: no height data or size mismatch!\n", func);
+        return false;
+    }
+    return true;
+}
+
+
+//
+// 四隅の L を双線形補間した値（x, y はリージョン座標 (m)．u = x/xsize，v = y/ysize）
+//
+double  TerrainTool::GetStartHeight(double x, double y)
+{
+    return TerrainBilinear(startHeight, x/xsize, y/ysize);
+}
+
+
+//
+// 四隅の R を双線形補間した値（x, y はリージョン座標 (m)）
+//
+double  TerrainTool::GetHeightRange(double x, double y)
+{
+    return TerrainBilinear(heightRange, x/xsize, y/ysize);
+}
+
+
+//
+// ノイズによる高度の補正 n (m)．x, y はリージョン座標 (m)．起点 (noiseOriginX, noiseOriginY) を加える．
+//
+double  TerrainTool::GetNoiseHeight(double x, double y)
+{
+    if (!noiseEnabled) return 0.0;
+    return TerrainNoiseHeight(&noise, noiseOriginX + x, noiseOriginY + y);
+}
+
+
+//
+// 高さのグリッド (xsize x ysize，1m 間隔) の各点で合成値 c を計算したマップを作る．gp[y*xsize + x]，y は南が 0．
+// SL Viewer の LLVLComposition::generateHeights() と同じく，L と R を補間してから，高度とノイズで c を 1回求める．
+// R が 0以下の隅は警告して既定値 TRNT_DEFAULT_HEIGHT_RANGE にする（ジオラマの判定（L=R=0）の後に行う）．
+// 失敗した場合は空のマップを返す．
+//
+MSGraph<float>  TerrainTool::GenerateCompositionMap(void)
+{
+    MSGraph<float> cmap;
+
+    if (r32.isNull() || r32.xs!=xsize || r32.ys!=ysize || xsize<=0 || ysize<=0) {
+        PRINT_MESG("TerrainTool::GenerateCompositionMap: ERROR: no height data or size mismatch!\n");
+        return cmap;
+    }
+    if (!isValidMSGraphSize(xsize, ysize, 1, sizeof(float))) {
+        PRINT_MESG("TerrainTool::GenerateCompositionMap: ERROR: invalid or too large map size (%d, %d)\n", xsize, ysize);
+        return cmap;
     }
 
-    return tweight;
+    const char* cname[4] = { "SW", "SE", "NW", "NE" };
+    for (int i=0; i<4; i++) {
+        if (!(heightRange[i]>0.0f)) {
+            PRINT_MESG("TerrainTool::GenerateCompositionMap: WARNING: height range of %s is not positive (%f). use default value %f\n", cname[i], heightRange[i], TRNT_DEFAULT_HEIGHT_RANGE);
+            heightRange[i] = TRNT_DEFAULT_HEIGHT_RANGE;
+        }
+    }
+
+    cmap.getm(xsize, ysize);
+    if (cmap.isNull()) {
+        PRINT_MESG("TerrainTool::GenerateCompositionMap: ERROR: no more memory! (%d, %d)\n", xsize, ysize);
+        return cmap;
+    }
+
+    for (int y=0; y<ysize; y++) {
+#ifdef WIN32
+        DisPatcher();
+#endif
+        for (int x=0; x<xsize; x++) {
+            double l = GetStartHeight((double)x, (double)y);
+            double r = GetHeightRange((double)x, (double)y);
+            double n = GetNoiseHeight((double)x, (double)y);
+            cmap.gp[(long long)y*xsize + x] = (float)TerrainComposition((double)height_sn(x, y), n, l, r);
+        }
+    }
+    return cmap;
 }
 
 
@@ -188,19 +367,19 @@ int  TerrainTool::GetDioramaMode(void)
     int mode1 = 0;
     int mode2 = 0;
 
-    if (minNW==0.0 && maxNW==0.0) {
+    if (startHeight[TRNT_CORNER_NW]==0.0 && heightRange[TRNT_CORNER_NW]==0.0) {
         mode1 = 1;
         mode2++;
     }
-    if (minNE==0.0 && maxNE==0.0) {
+    if (startHeight[TRNT_CORNER_NE]==0.0 && heightRange[TRNT_CORNER_NE]==0.0) {
         mode1 = 2;
         mode2++;
     }
-    if (minSW==0.0 && maxSW==0.0) {
+    if (startHeight[TRNT_CORNER_SW]==0.0 && heightRange[TRNT_CORNER_SW]==0.0) {
         mode1 = 3;
         mode2++;
     }
-    if (minSE==0.0 && maxSE==0.0) {
+    if (startHeight[TRNT_CORNER_SE]==0.0 && heightRange[TRNT_CORNER_SE]==0.0) {
         mode1 = 4;
         mode2++;
     }
@@ -257,29 +436,12 @@ static MSGraph<uByte>  scaling_diorama_texture(MSGraph<uByte> vp, double scale, 
 
 //
 // 拡大した Diorama テクスチャの画素 (ii, jj, kk) を，拡大画像を作らずに計算する（大きなリージョン用）．
-// scalingMSGraph2D() と同じ双線形補間．
+// scalingMSGraph2D() と同じ双線形補間（JunkBox_Lib の _scaledPixelMSGraph2D()．scalingMSGraph2D() も同じ関数を使う）．
+// 引数は GenerateTexture() で画素のループの前に isValidScaledMSGraph2D() 等で検査済み（画素ごとには検査しない）．
 //
 static uByte  diorama_scaled_pixel(MSGraph<uByte>* vp, double scale, int ii, int jj, int kk)
 {
-    double y = jj/scale;
-    int j = (int)y;
-    if (j>vp->ys-1) j = vp->ys-1;
-    int n = j + 1;
-    if (n>vp->ys-1) n = vp->ys-1;
-    double bt = y - j;
-
-    double x = ii/scale;
-    int i = (int)x;
-    if (i>vp->xs-1) i = vp->xs-1;
-    int m = i + 1;
-    if (m>vp->xs-1) m = vp->xs-1;
-    double al = x - i;
-
-    uByte a = vp->point(i, j, kk);
-    uByte b = vp->point(m, j, kk);
-    uByte c = vp->point(i, n, kk);
-    uByte d = vp->point(m, n, kk);
-    return (uByte)(a*(1.0-al)*(1.0-bt) + b*al*(1.0-bt) + c*(1.0-al)*bt + d*al*bt);
+    return _scaledPixelMSGraph2D(vp, scale, ii, jj, kk);
 }
 
 
@@ -368,7 +530,7 @@ MSGraph<uByte>  TerrainTool::GenerateDioramaTexture(MSGraph<uByte>* vp, int mode
 }
 
 
-MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp)
+MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp, MSGraph<float>* cmap)
 {
     MSGraph<uByte> msg;
 
@@ -384,23 +546,19 @@ MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp)
         return msg;
     }
 
-    for (int k=0; k<3; k++) {
-        PRINT_MESG("GenerateWeightedTexture: generating region texture. %d/3\n", k+1);
+    PRINT_MESG("GenerateWeightedTexture: generating region texture.\n");
+    int ps = msg.xs*msg.ys;
+    uByte rgb[3];
+    for (int j=0; j<y_lsize; j++) {
 #ifdef WIN32
         DisPatcher();
 #endif
-        int kk = k*msg.xs*msg.ys;
-        for (int j=0; j<y_lsize; j++) {
-#ifdef WIN32
-            DisPatcher();
-#endif
-            int jj = j*msg.xs + kk;
-            for (int i=0; i<x_lsize; i++) {
-#ifdef WIN32
-                DisPatcher();
-#endif
-                msg.gp[jj+i] = WeightedTexturePixel(vp, i, j, k, x_lsize, y_lsize);
-            }
+        int jj = j*msg.xs;
+        for (int i=0; i<x_lsize; i++) {
+            WeightedTexturePixel(vp, cmap, i, j, x_lsize, y_lsize, rgb);
+            msg.gp[jj + i]        = rgb[0];
+            msg.gp[jj + i + ps]   = rgb[1];
+            msg.gp[jj + i + ps*2] = rgb[2];
         }
     }
     return msg;
@@ -408,25 +566,55 @@ MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp)
 
 
 //
-// 重み付けテクスチャ（全体のサイズ x_lsize x y_lsize）の画素 (i, j, k) を計算する．
+// 合成テクスチャ全体（x_lsize x y_lsize．上が北）の画素 (gi, gj) の中心に対応するリージョン座標 (x, y)（東が X，北が Y）．
+// 地形メッシュの UV（TerrainMesher）に合わせる．サブリージョン (ri, rj) のメッシュは，UV (0～1) がサブリージョンの
+// 0～256m（東端・北端のサブリージョンは 0～255m）に対応し，テクスチャの下端が V=0（南）になる．
+// 一括生成とサブリージョンごとの生成で同じ位置になる（画素の位置だけで決まる）．
 //
-uByte  TerrainTool::WeightedTexturePixel(MSGraph<uByte>* vp, int i, int j, int k, int x_lsize, int y_lsize)
+void  TerrainTool::TexturePixelPosition(int gi, int gj, int x_lsize, int y_lsize, double* x, double* y)
 {
-    float vscale = scale/xsize;
-    float dy = (float)j/y_lsize;
-    float ry = dy*ysize;                                    // Region Y座標
-    float dx = (float)i/x_lsize;
-    float rx = dx*xsize;                                    // Region X座標
-    TerrainTexWeight tweight = GetTextureWeight((int)rx, (int)ry);
-    //
-    float sum = 0.0f;
-    for (int m=0; m<4; m++) {
-        int cl = k;
-        if (vp[m].zs<3) cl = 0;     // グレースケール (+アルファ)
-        sum += tweight.w[m] * GetScalingPixel(&vp[m], vscale*vp[m].xs, dx*vp[m].xs, dy*vp[m].ys, cl);
+    int ri = gi/TRNT_TEXTURE_SIZE;
+    int ii = gi%TRNT_TEXTURE_SIZE;
+    int rj = y_region_num - 1 - gj/TRNT_TEXTURE_SIZE;            // 南から数えたサブリージョンの番号
+    int jj = gj%TRNT_TEXTURE_SIZE;
+    double ex = (ri>=x_region_num-1) ? 255.0 : 256.0;
+    double ey = (rj>=y_region_num-1) ? 255.0 : 256.0;
+    double u  = (ii + 0.5)/TRNT_TEXTURE_SIZE;
+    double v  = 1.0 - (jj + 0.5)/TRNT_TEXTURE_SIZE;
+    UNUSED(x_lsize);
+    UNUSED(y_lsize);
+
+    *x = ri*256.0 + u*ex;
+    *y = rj*256.0 + v*ey;
+}
+
+
+//
+// 合成テクスチャ（全体のサイズ x_lsize x y_lsize）の画素 (gi, gj) の RGB を計算する．
+// 合成値のマップ cmap を画素の中心で補間した c から，隣接する 2層を線形に合成する（SL Viewer のベイクの基準）．
+//   i = floor(c), j = min(i+1, 3), f = c - i, C = (1-f)*Texture[i] + f*Texture[j]
+// テクスチャは周期 scale (m) で繰り返す（起点は noiseOriginX/Y を含むリージョン座標の原点．南西が起点）．
+//
+void  TerrainTool::WeightedTexturePixel(MSGraph<uByte>* vp, MSGraph<float>* cmap, int gi, int gj, int x_lsize, int y_lsize, uByte* rgb)
+{
+    double x, y;
+    TexturePixelPosition(gi, gj, x_lsize, y_lsize, &x, &y);
+
+    int li, lj;
+    double f;
+    TerrainLayerWeight(TerrainCompositionAt(cmap, x, y), &li, &lj, &f);
+
+    double s = (noiseOriginX + x)/scale;
+    double t = (noiseOriginY + y)/scale;
+    for (int k=0; k<3; k++) {
+        double ci = TerrainTextureSample(&vp[li], s, t, (vp[li].zs<3) ? 0 : k);     // グレースケール (+アルファ) はチャンネル 0
+        double cj = ci;
+        if (f>0.0) cj = TerrainTextureSample(&vp[lj], s, t, (vp[lj].zs<3) ? 0 : k);
+        double cc = (1.0 - f)*ci + f*cj + 0.5;
+        if (cc<0.0) cc = 0.0;
+        if (cc>255.0) cc = 255.0;
+        rgb[k] = (uByte)(int)cc;
     }
-    if (sum>=256.0f) sum = 255.0f;
-    return (uByte)(int)sum;
 }
 
 
@@ -434,13 +622,11 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
 {
     if (assets==NULL)  return JBXL_ARGS_ERROR;
     if (outpath==NULL) return JBXL_ARGS_ERROR;
-    if (r32.isNull()) {     // 標高データの読み込みに失敗している．GetTextureWeight() で使用する
-        PRINT_MESG("TerrainTool::GenerateTexture: ERROR: no height data!\n");
-        return JBXL_ERROR;
-    }
+    if (!CheckTerrainData("TerrainTool::GenerateTexture")) return JBXL_ERROR;      // 大きさ，標高データ（合成値のマップで使用する）
 
     MSGraph<uByte> vp[4];
     MSGraph<uByte> msg;
+    MSGraph<float> cmap;            // 合成値のマップ（mode==0）
 
     char num[L_OCT];
     int  count = 0;
@@ -473,16 +659,33 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
     // サブリージョンごとに画素を計算する（従来の大きさのリージョンは，従来どおり全体の画像から切り出す）．
     int  mode  = GetDioramaMode();
     bool whole = is_valid_image_size((long long)TRNT_TEXTURE_SIZE*x_region_num, (long long)TRNT_TEXTURE_SIZE*y_region_num, 3);
+    if (directTexture) whole = false;
     int  x_lsize = 0;
     int  y_lsize = 0;
     MSGraph<uByte> src;             // 大きなリージョンの Diorama の元画像
     double dscale = 0.0;            // 大きなリージョンの Diorama の拡大率
 
+    if (mode==0) {
+        for (int i=0; i<4; i++) {
+            if (vp[i].xs<=0 || vp[i].ys<=0 || vp[i].zs<=0) {
+                PRINT_MESG("TerrainTool::GenerateTexture: ERROR: invalid texture size (%d, %d, %d)\n", vp[i].xs, vp[i].ys, vp[i].zs);
+                for (int j=0; j<4; j++) vp[j].free();
+                return JBXL_ERROR;
+            }
+        }
+        cmap = GenerateCompositionMap();
+        if (cmap.isNull()) {
+            for (int i=0; i<4; i++) vp[i].free();
+            return JBXL_ERROR;
+        }
+    }
+
     if (whole) {
-        if (mode==0) msg = GenerateWeightedTexture(vp);
+        if (mode==0) msg = GenerateWeightedTexture(vp, &cmap);
         else         msg = GenerateDioramaTexture (vp, mode);
         //
         for (int i=0; i<4; i++) vp[i].free();
+        cmap.free();
         if (msg.isNull()) return JBXL_ERROR;
         if (msg.zs<=0 || !is_valid_image_size(msg.xs, msg.ys, msg.zs)) {
             PRINT_MESG("TerrainTool::GenerateTexture: ERROR: invalid texture size (%d, %d, %d)\n", msg.xs, msg.ys, msg.zs);
@@ -500,6 +703,7 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
             (long long)TRNT_TEXTURE_SIZE*x_region_num>INT_MAX || (long long)TRNT_TEXTURE_SIZE*y_region_num>INT_MAX) {
             PRINT_MESG("TerrainTool::GenerateTexture: ERROR: invalid region number (%d, %d)\n", x_region_num, y_region_num);
             for (int i=0; i<4; i++) vp[i].free();
+            cmap.free();
             return JBXL_ERROR;
         }
         x_lsize = TRNT_TEXTURE_SIZE * x_region_num;
@@ -517,6 +721,16 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
         else if (mode>0) {
             src = vp[mode-1];       // 参照のみ（vp[] と一緒に解放する）
             dscale = diorama_scale(src, (double)Max(x_lsize/(float)src.xs, y_lsize/(float)src.ys), x_lsize, y_lsize);   // 従来の倍率
+        }
+        // 補間の引数を画素のループの前に 1回だけ検査する（ループでは検査なしの _scaledPixelMSGraph2D() を使う）．
+        // 座標は 0<=x<x_lsize，0<=y<y_lsize，成分は 0 または 0..2（src.zs>=3 の場合）
+        if (mode>0 && (!isValidScaledMSGraph2D(&src, dscale) ||
+                       !((double)(x_lsize-1) < (double)src.xs*dscale) || !((double)(y_lsize-1) < (double)src.ys*dscale))) {
+            PRINT_MESG("TerrainTool::GenerateTexture: ERROR: invalid diorama texture or scale (%d, %d, %d) x %f\n", src.xs, src.ys, src.zs, dscale);
+            if (mode>4) src.free();
+            for (int i=0; i<4; i++) vp[i].free();
+            cmap.free();
+            return JBXL_ERROR;
         }
     }
 
@@ -565,17 +779,34 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
                 // 全体の画像での位置 (gi, gj) の画素を計算する（従来の切り出しと同じ位置）
                 int gx = ri*TRNT_TEXTURE_SIZE;
                 int gy = (y_region_num-rj-1)*TRNT_TEXTURE_SIZE;
-                for (int k=0; k<3; k++) {
-                    int kk = k*region.xs*region.ys;
-                    int cl = (!src.isNull() && src.zs<3) ? 0 : k;   // グレースケール (+アルファ) の場合はチャンネル 0 を使う
+                if (mode==0) {
+                    int ps = region.xs*region.ys;
+                    uByte rgb[3];
                     for (int j=0; j<region.ys; j++) {
 #ifdef WIN32
                         DisPatcher();
 #endif
-                        int jj = j*region.xs + kk;
+                        int jj = j*region.xs;
                         for (int i=0; i<region.xs; i++) {
-                            if (mode==0) region.gp[jj + i] = WeightedTexturePixel(vp, gx + i, gy + j, k, x_lsize, y_lsize);
-                            else         region.gp[jj + i] = diorama_scaled_pixel(&src, dscale, gx + i, gy + j, cl);
+                            WeightedTexturePixel(vp, &cmap, gx + i, gy + j, x_lsize, y_lsize, rgb);
+                            region.gp[jj + i]        = rgb[0];
+                            region.gp[jj + i + ps]   = rgb[1];
+                            region.gp[jj + i + ps*2] = rgb[2];
+                        }
+                    }
+                }
+                else {
+                    for (int k=0; k<3; k++) {
+                        int kk = k*region.xs*region.ys;
+                        int cl = (!src.isNull() && src.zs<3) ? 0 : k;   // グレースケール (+アルファ) の場合はチャンネル 0 を使う
+                        for (int j=0; j<region.ys; j++) {
+#ifdef WIN32
+                            DisPatcher();
+#endif
+                            int jj = j*region.xs + kk;
+                            for (int i=0; i<region.xs; i++) {
+                                region.gp[jj + i] = diorama_scaled_pixel(&src, dscale, gx + i, gy + j, cl);
+                            }
                         }
                     }
                 }
@@ -654,6 +885,7 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
     if (!whole) {
         if (mode>4) src.free();
         for (int i=0; i<4; i++) vp[i].free();
+        cmap.free();
     }
     return ret;
 }
@@ -663,13 +895,14 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
 // for DAE/OBJ/STL/glTF
 //
 //
-// 戻り値は，生成したサブリージョンのメッシュの数．
-// 全て生成できた場合は x_region_num*y_region_num に等しい．
-// （メッシュファイルの書き出し関数は戻り値を持たないため，書き込みの成否は含まない）
+// 戻り値は，生成したサブリージョンのメッシュの数（出力に失敗したものは数えない）．
+// 全て生成できた場合は x_region_num*y_region_num（1以上）に等しい．
+// 対応しない大きさ，標高データが無い・大きさが合わない場合は 0 を返す（呼び出し側は 0 を成功としないこと）．
 //
 int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
 {
-    if (r32.isNull()) return 0;
+    if (outpath==NULL) return 0;
+    if (!CheckTerrainData("TerrainTool::GenerateTerrain")) return 0;
 
     char num[L_OCT];
     int  count = 0;
@@ -725,9 +958,23 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
             Vector<float>  shift = Vector<float>(ri*256.0f + (float)offset.x, rj*256.0f + (float)offset.y, (float)offset.z);
             Vector<float> center = Vector<float>(128.0f, 128.0f, waterHeight);
             shift = shift + center;
+            // 極端な有限値（水面の高さ，移動量，標高）から非有限の座標ができる場合は，このサブリージョンを生成しない
+            if (!std::isfinite(shift.x) || !std::isfinite(shift.y) || !std::isfinite(shift.z) || !std::isfinite(center.z)) {
+                PRINT_MESG("TerrainTool::GenerateTerrain: ERROR: shift of sub region mesh %02d is not finite (water height = %f). skipped.\n", count, (double)waterHeight);
+                region.free();
+                count++;
+                continue;
+            }
             ContourBaseData* facetdata = ContourBaseDataFromTerrainImage(region, -center, left, right, top, bottom, false);
             if (facetdata==NULL) {
                 PRINT_MESG("TerrainTool::GenerateTerrain: ERROR: failed to generate sub region mesh %02d.\n", count);
+                region.free();
+                count++;
+                continue;
+            }
+            if (!IsFiniteContourBaseData(facetdata)) {
+                PRINT_MESG("TerrainTool::GenerateTerrain: ERROR: sub region mesh %02d has non-finite coordinates (water height = %f). skipped.\n", count, (double)waterHeight);
+                freeContourBaseData(facetdata);
                 region.free();
                 count++;
                 continue;
@@ -905,108 +1152,230 @@ int  TerrainTool::GenerateTerrain(const char* outpath, Vector<double> offset)
 //
 
 /**
-リージョンの各コーナーでのテクスチャの重みを計算する．
+int  jbxl::TerrainWrapIndex(long long v, int n)
+
+添字 v を 0～n-1 の範囲に繰り返して戻す（負の v も可）．剰余を求め，負の場合だけ n を加える（あふれない）．
+n が 0以下の場合は 0 を返す．
 */
-TerrainTexWeight  jbxl::GetTerrainBaseTextureWeight(float h, float min, float max)
+int  jbxl::TerrainWrapIndex(long long v, int n)
 {
-    TerrainTexWeight tweight;
-    memset(&tweight, 0, sizeof(tweight));
-
-/*
-    float dh = (max - min)/7.0;
-
-    // Low
-    if      (h <= min)    tweight.w[0] = 1.0f;
-    else if (h >= min+dh) tweight.w[0] = 0.0f;
-    else                  tweight.w[0] = (min + dh - h)/dh;
-    //
-    if      (h <= min)                       tweight.w[1] = 0.0f;
-    else if (h >= min      && h <= min+  dh) tweight.w[1] = (h - min)/dh;
-    else if (h >= min+  dh && h <= min+3*dh) tweight.w[1] = 1.0f;
-    else if (h >= min+3*dh && h <= min+4*dh) tweight.w[1] = (min + 4*dh - h)/dh;
-    else if (h >= min+4*dh)                  tweight.w[1] = 0.0f;
-
-    if      (h <= min+3*dh)                  tweight.w[2] = 0.0f;
-    else if (h >= min+3*dh && h <= min+4*dh) tweight.w[2] = (h - min - 3*dh)/dh;
-    else if (h >= min+4*dh && h <= min+6*dh) tweight.w[2] = 1.0f;
-    else if (h >= min+6*dh && h <= min+7*dh) tweight.w[2] = (min + 7*dh - h)/dh;
-    else if (h >= min+7*dh)                  tweight.w[2] = 0.0f;
-    // High
-    if      (h >= min+7*dh) tweight.w[3] = 1.0f;
-    else if (h <= min+6*dh) tweight.w[3] = 0.0f;
-    else                    tweight.w[3] = (h - min - 6*dh)/dh;
-*/
-
-    // Referring to Singularity Viewer
-    float hsz = (max - min)/2.0f;
-    float dh  = hsz/4.0f;
-    if (fabs(dh)<1.0e-6f) dh = 1.0e-6f;     // min==max の場合の 0除算 (NaN) を避ける
-
-    float h0  = min;
-    float h1  = min + hsz;
-    float h2  = max;
-
-    if      (h<h0-dh) tweight.w[0] = 1.0f;
-    else if (h>h0+dh) tweight.w[0] = 0.0f;
-    else              tweight.w[0] = 1.0f - 0.5f/dh*(h - h0+dh);
-
-    if      (h<h0-dh) tweight.w[1] = 0.0f;
-    else if (h>h1+dh) tweight.w[1] = 0.0f;
-    else if (h>=h0-dh && h<=h0+dh) tweight.w[1] = 0.5f/dh*(h - h0+dh);
-    else if (h>=h1-dh && h<=h1+dh) tweight.w[1] = 1.0f - 0.5f/dh*(h - h1+dh);
-    else              tweight.w[1] = 1.0f;
-    
-    if      (h<h1-dh) tweight.w[2] = 0.0f;
-    else if (h>h2+dh) tweight.w[2] = 0.0f;
-    else if (h>=h1-dh && h<=h1+dh) tweight.w[2] = 0.5f/dh*(h - h1+dh);
-    else if (h>=h2-dh && h<=h2+dh) tweight.w[2] = 1.0f - 0.5f/dh*(h - h2+dh);
-    else              tweight.w[2] = 1.0f;
-        
-    if      (h<h2-dh) tweight.w[3] = 0.0f;
-    else if (h>h2+dh) tweight.w[3] = 1.0f;
-    else              tweight.w[3] = 0.5f/dh*(h - h2+dh);
-
-    //
-    float ttl = tweight.w[0] + tweight.w[1] + tweight.w[2] + tweight.w[3];
-    if (ttl<=0.0f) {
-        tweight.w[1] = 1.0f;
-        tweight.w[0] = tweight.w[2] = tweight.w[3] = 0.0f;
-    }
-    else {
-        tweight.w[0] /= ttl;
-        tweight.w[1] /= ttl;
-        tweight.w[2] /= ttl;
-        tweight.w[3] /= ttl;
-    }
-
-    return tweight;
+    if (n<=0) return 0;
+    long long r = v % (long long)n;         // -(n-1)～n-1
+    if (r<0) r += n;
+    return (int)r;
 }
 
 
 /**
-画像データ vpからスケーリングファクターに従って,座標 (x, y, col) の輝度値を取り出す．
-x, yが intでなのは，スケーリングファクタとの演算があるから．@n
-縮尺は X方向 scale/vp.xs倍, Y方向 scale/vp.ys倍となる．
-従って，スケーリングファクタが vpのサイズと同じ場合は縮尺は 1になる．@n
- 
-@param vp     画像データの入ったMSGraph<uByte>変数へのポインタ．
-@param scale  スケーリングファクタ．
-@param x      画像の X座標
-@param y      画像の Y座標
-@param col    画像の Z座標．または色
+float  jbxl::TerrainTextureScaleFromString(const char* str, bool* valid)
 
-@return  縮尺の位置の輝度値．
+テクスチャの繰り返しの周期 (m) の文字列（CLI の -t，OARConvWin の設定ファイルと設定ダイアログ）を float にする．
+前後の空白を除いた文字列全体が有限の数値でなければならない（str_to_double_finite()．"7garbage"，"7 8"，空文字は不正）．
+数値に変換できた場合は TerrainTextureScale() で範囲を確認する．不正な場合は既定値 TRNT_DEFAULT_TEX_SCALE．
+valid が NULL でなければ，入力値が有効だったかを返す．
 */
-int  jbxl::GetScalingPixel(MSGraph<uByte>* vp, float scale, float x, float y, int col)
+float  jbxl::TerrainTextureScaleFromString(const char* str, bool* valid)
 {
-    float xx = x/scale;
-    float yy = y/scale;
-    
-    int ii = (int)((xx-(int)xx)*vp->xs);
-    int jj = (int)((yy-(int)yy)*vp->ys);
-    if (ii>=vp->xs) ii = vp->xs - 1;
-    if (jj>=vp->ys) jj = vp->ys - 1;
+    double val = 0.0;
+    if (str==NULL || !str_to_double_finite(str, &val)) {
+        if (valid!=NULL) *valid = false;
+        return (float)TRNT_DEFAULT_TEX_SCALE;
+    }
+    return TerrainTextureScale(val, valid);
+}
 
-    return (int)(vp->gp[col*vp->xs*vp->ys + jj*vp->xs + ii]);
+
+/**
+bool  jbxl::IsFiniteContourBaseData(ContourBaseData* facet)
+
+ContourBaseData の頂点，法線，UV が全て有限かどうか．facet が NULL の場合は false．
+*/
+bool  jbxl::IsFiniteContourBaseData(ContourBaseData* facet)
+{
+    if (facet==NULL) return false;
+    for (int i=0; i<facet->num_data; i++) {
+        if (facet->vertex!=NULL) {
+            if (!std::isfinite(facet->vertex[i].x) || !std::isfinite(facet->vertex[i].y) || !std::isfinite(facet->vertex[i].z)) return false;
+        }
+        if (facet->normal!=NULL) {
+            if (!std::isfinite(facet->normal[i].x) || !std::isfinite(facet->normal[i].y) || !std::isfinite(facet->normal[i].z)) return false;
+        }
+        if (facet->texcrd!=NULL) {
+            if (!std::isfinite(facet->texcrd[i].u) || !std::isfinite(facet->texcrd[i].v)) return false;
+        }
+    }
+    return true;
+}
+
+
+/**
+float  jbxl::TerrainTextureScale(double val, bool* valid)
+
+テクスチャの繰り返しの周期 (m) の入力値（CLI の -t，OARConvWin の設定）を float にする．
+有限で 0 < val <= FLT_MAX の場合はその値．それ以外（0以下，NaN，Inf，float の範囲外）は既定値 TRNT_DEFAULT_TEX_SCALE．
+float への変換の前に範囲を確認する．valid が NULL でなければ，入力値が有効だったかを返す．
+*/
+float  jbxl::TerrainTextureScale(double val, bool* valid)
+{
+    bool ok = std::isfinite(val) && val>0.0 && val<=(double)FLT_MAX;
+    if (valid!=NULL) *valid = ok;
+    if (!ok) return (float)TRNT_DEFAULT_TEX_SCALE;
+    float sc = (float)val;
+    if (!(sc>0.0f)) {                       // 正の極小値が float で 0 になった場合
+        if (valid!=NULL) *valid = false;
+        return (float)TRNT_DEFAULT_TEX_SCALE;
+    }
+    return sc;
+}
+
+
+/**
+四隅の値 corner[TRNT_CORNER_SW/SE/NW/NE] を双線形補間する（SL Viewer の llvlcomposition.cpp の bilinear() と同じ式）．
+u は東向き（西端 0），v は北向き（南端 0）の 0～1 の位置．範囲外の u, v は 0～1 に制限する．
+
+    F = (1-u)*(1-v)*F_SW + u*(1-v)*F_SE + (1-u)*v*F_NW + u*v*F_NE
+*/
+double  jbxl::TerrainBilinear(const float* corner, double u, double v)
+{
+    if (!(u>0.0)) u = 0.0;          // NaN も 0
+    if (u>1.0) u = 1.0;
+    if (!(v>0.0)) v = 0.0;
+    if (v>1.0) v = 1.0;
+
+    return (1.0-u)*(1.0-v)*corner[TRNT_CORNER_SW] + u*(1.0-v)*corner[TRNT_CORNER_SE]
+         + (1.0-u)*v*corner[TRNT_CORNER_NW] + u*v*corner[TRNT_CORNER_NE];
+}
+
+
+/**
+高度 h (m)，ノイズによる補正 n (m)，開始高度 L，高度範囲 R から合成値 c を求める（SL Viewer の generateHeights()）．
+
+    c = clamp(4*(h + n - L)/R, 0, 3)
+
+c=0,1,2,3 が Texture1～4 に対応する．R が正でない，結果が NaN になる等の場合は 0 を返す（呼出し側で R>0 にしておくこと）．
+*/
+double  jbxl::TerrainComposition(double h, double n, double start, double range)
+{
+    if (!(range>0.0)) return 0.0;
+
+    double c = 4.0*(h + n - start)/range;
+    if (!(c>0.0)) return 0.0;       // NaN も 0
+    if (c>3.0) return 3.0;
+    return c;
+}
+
+
+/**
+ノイズによる高度の補正 n (m)．x, y は起点を含む座標 (m)．SL Viewer の generateHeights() と同じ式．
+
+    p = (x/4.9215, y/4.9215)
+    n = 2.0*(6.5*N((2/9)*p) + 2.25*(N(p) + 0.5*N(2*p)))
+
+N は2次元の古典的な勾配ノイズ（JunkBox_Lib の perlin_noise2d()）．N(p) + 0.5*N(2p) は perlin_turbulence2d(p, 2)．
+2.25 は Viewer の slope_squared（1.5*1.5 の定数）．表は JunkBox_Lib の PRNG で作るので，ノイズの値は Viewer とは一致しない．
+*/
+double  jbxl::TerrainNoiseHeight(const PerlinNoise2D* pn, double x, double y)
+{
+    double px = x/TRNT_NOISE_XY_SCALE;
+    double py = y/TRNT_NOISE_XY_SCALE;
+
+    double n = 6.5*perlin_noise2d(pn, px*(2.0/9.0), py*(2.0/9.0)) + 2.25*perlin_turbulence2d(pn, px, py, 2.0);
+    return 2.0*n;
+}
+
+
+/**
+合成値のマップ cmap（gp[y*xs + x]，1m 間隔）を座標 (x, y) で双線形補間する（SL Viewer の LLViewerLayer::getValueScaled() と同様）．
+座標はマップの範囲（0～xs-1, 0～ys-1）に制限する．結果は 0～3．
+*/
+double  jbxl::TerrainCompositionAt(MSGraph<float>* cmap, double x, double y)
+{
+    if (cmap==NULL || cmap->isNull() || cmap->xs<=0 || cmap->ys<=0) return 0.0;
+
+    double mx = (double)(cmap->xs - 1);
+    double my = (double)(cmap->ys - 1);
+    if (!(x>0.0)) x = 0.0;
+    if (x>mx) x = mx;
+    if (!(y>0.0)) y = 0.0;
+    if (y>my) y = my;
+
+    int x0 = (int)x;
+    int y0 = (int)y;
+    int x1 = (x0+1<cmap->xs) ? x0+1 : x0;
+    int y1 = (y0+1<cmap->ys) ? y0+1 : y0;
+    double fx = x - x0;
+    double fy = y - y0;
+
+    long long xs = cmap->xs;
+    double c00 = cmap->gp[y0*xs + x0];
+    double c10 = cmap->gp[y0*xs + x1];
+    double c01 = cmap->gp[y1*xs + x0];
+    double c11 = cmap->gp[y1*xs + x1];
+
+    double c = (1.0-fx)*(1.0-fy)*c00 + fx*(1.0-fy)*c10 + (1.0-fx)*fy*c01 + fx*fy*c11;
+    if (!(c>0.0)) c = 0.0;
+    if (c>3.0) c = 3.0;
+    return c;
+}
+
+
+/**
+合成値 c (0～3) から，合成する隣接する 2層 i, j（0～3．Texture1～4）と j の重み f を求める．
+
+    i = floor(c), j = min(i+1, 3), f = c - i
+
+c=3 の場合は i=j=3, f=0．範囲外，NaN の c は 0～3 に制限する．
+*/
+void  jbxl::TerrainLayerWeight(double c, int* i, int* j, double* f)
+{
+    if (!(c>0.0)) c = 0.0;
+    if (c>3.0) c = 3.0;
+
+    int ii = (int)floor(c);
+    if (ii>3) ii = 3;
+    double ff = c - ii;
+    if (ii==3) ff = 0.0;
+
+    *i = ii;
+    *j = (ii<3) ? ii+1 : 3;
+    *f = ff;
+}
+
+
+/**
+テクスチャ vp を，繰り返し（wrap）と双線形補間で座標 (s, t) で標本化した値（0～255）を返す．
+s は東向き，t は北向きのテクスチャ座標（1 で 1周期）．画像の上端（行 0）が北になる向き（従来と同じ）．
+負の座標，大きな座標も floor() で周期内に戻す．有限でない座標は 0 とする．
+*/
+double  jbxl::TerrainTextureSample(MSGraph<uByte>* vp, double s, double t, int col)
+{
+    if (vp==NULL || vp->isNull() || vp->xs<=0 || vp->ys<=0 || col<0 || col>=vp->zs) return 0.0;
+    if (!std::isfinite(s)) s = 0.0;
+    if (!std::isfinite(t)) t = 0.0;
+
+    s = s - floor(s);                       // 0<=s<1（丸めで 1 になる場合は下で処理する）
+    t = t - floor(t);
+
+    double px = s*vp->xs - 0.5;             // 画素の中心が整数
+    double py = (1.0 - t)*vp->ys - 0.5;     // 北（t が大きい）が画像の上
+    double fx = floor(px);
+    double fy = floor(py);
+    double ax = px - fx;
+    double ay = py - fy;
+
+    // fx は -1～xs の範囲の整数値．繰り返しの添字は範囲安全な TerrainWrapIndex() で求める（寸法を加えてあふれさせない）
+    int x0 = TerrainWrapIndex((long long)fx, vp->xs);
+    int y0 = TerrainWrapIndex((long long)fy, vp->ys);
+    int x1 = TerrainWrapIndex((long long)x0 + 1, vp->xs);
+    int y1 = TerrainWrapIndex((long long)y0 + 1, vp->ys);
+
+    long long xs = vp->xs;
+    long long cc = (long long)col*vp->xs*vp->ys;
+    double v00 = vp->gp[cc + y0*xs + x0];
+    double v10 = vp->gp[cc + y0*xs + x1];
+    double v01 = vp->gp[cc + y1*xs + x0];
+    double v11 = vp->gp[cc + y1*xs + x1];
+
+    return (1.0-ax)*(1.0-ay)*v00 + ax*(1.0-ay)*v10 + (1.0-ax)*ay*v01 + ax*ay*v11;
 }
 

@@ -2,7 +2,7 @@
 #define  __JBXL_SCULPT_MESHER_H_
 
 /**
-@brief   This is rewrite code from SculptMesh.cs of OpenSim for JunkBox_Lib.
+@brief   Rewritten from SculptMesh.cs of OpenSim for OAR Converter.
 
 @file    SculptMesher.h
 @author  Fumi.Iseki  fumi.hax@gmail.com

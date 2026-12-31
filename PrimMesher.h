@@ -2,7 +2,7 @@
 #define  __JBXL_OS_PRIM_MESHER_H_
 
 /**
-@brief   This is rewrite code from PrimMesher.cs of OpenSim for JunkBox_Lib.
+@brief   Rewritten from PrimMesher.cs of OpenSim for OAR Converter.
 
 @file    PrimMesher.h
 @author  Fumi.Iseki  fumi.hax@gmail.com

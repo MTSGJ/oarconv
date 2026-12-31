@@ -3,10 +3,11 @@
 @file   GeneralTool.cpp
 
 @author Fumi.Iseki 
-@date   2026/12/29
+@date   2026/12/30
 */
 
 #include "GeneralTool.h"
+#include "image_check.h"
 
 #include <new>
 
@@ -19,6 +20,33 @@ tList*  jbxl::AlphaChannelList = NULL;  // テクスチャがアルファチャ�
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //
+
+// 画像（4成分または2成分）の最後の成分（アルファ）に 255（不透明）以外の値があるか．JunkBox_Lib の image_plane_has_value_except()
+static bool  msgraph_alpha_is_used(MSGraph<uByte>& vp)
+{
+    if ((vp.zs!=4 && vp.zs!=2) || vp.gp==NULL || vp.xs<=0 || vp.ys<=0) return false;
+    size_t psz = (size_t)vp.xs*(size_t)vp.ys;
+    return image_plane_has_value_except(vp.gp + psz*(vp.zs-1), psz, 255)==TRUE;
+}
+
+
+
+/**
+void  jbxl::setOARPNGLimit(PNGCheckLimit* lim)
+
+OAR の画像（信頼できないデータ）の PNG の検査と読み込みの制限値を設定する．
+JunkBox_Lib の既定値（png_init_check_limit()）と同じ値を明示する．
+*/
+void  jbxl::setOARPNGLimit(PNGCheckLimit* lim)
+{
+    if (lim==NULL) return;
+    png_init_check_limit(lim);
+    lim->max_dim   = OART_TEXFILE_MAX_DIM;
+    lim->max_raw   = OART_TEXFILE_MAX_RAW;
+    lim->max_alloc = OART_PNG_MAX_ALLOC;
+    lim->max_chunk = OART_PNG_MAX_CHUNK;
+}
+
 
 bool  jbxl::hasValidAlphaChannel(const char* texture, tList* resourceList)
 {
@@ -49,19 +77,12 @@ bool  jbxl::hasValidAlphaChannel(const char* texture, tList* resourceList)
 
         // for PNG
         else if (!strcasecmp(extn, "png")) {
-            PNGImage png = readPNGFile(path);
+            PNGCheckLimit lim;
+            setOARPNGLimit(&lim);
+            PNGImage png = readPNGFileLimit(path, &lim);       // OAR の画像なので資源の制限付きで読む
             MSGraph<uByte> vp = PNGImage2MSGraph<uByte>(png);
 
-            if (vp.zs==4 || vp.zs==2) {
-                int   psz = vp.xs*vp.ys;
-                uByte* pp = vp.gp + psz*(vp.zs-1);
-                for (int i=0; i<psz; i++) {
-                    if (pp[i]!=255) {
-                        ret = true;
-                        break;
-                    }
-                }
-            }
+            ret = msgraph_alpha_is_used(vp);
             vp.free();
             png.free();
         }
@@ -71,16 +92,7 @@ bool  jbxl::hasValidAlphaChannel(const char* texture, tList* resourceList)
             TGAImage tga = readTGAFile(path);
             MSGraph<uByte> vp = TGAImage2MSGraph<uByte>(tga);
 
-            if (vp.zs==4 || vp.zs==2) {
-                int   psz = vp.xs*vp.ys;
-                uByte* pp = vp.gp + psz*(vp.zs-1);
-                for (int i=0; i<psz; i++) {
-                    if (pp[i]!=255) {
-                        ret = true;
-                        break;
-                    }
-                }
-            }
+            ret = msgraph_alpha_is_used(vp);
             vp.free();
             tga.free();
         }
@@ -90,16 +102,7 @@ bool  jbxl::hasValidAlphaChannel(const char* texture, tList* resourceList)
             JPEG2KImage jpg = readJPEG2KFile(path);
             MSGraph<uByte> vp = JPEG2KImage2MSGraph<uByte>(jpg);
 
-            if (vp.zs==4 || vp.zs==2) {
-                int   psz = vp.xs*vp.ys;
-                uByte* pp = vp.gp + psz*(vp.zs-1);
-                for (int i=0; i<psz; i++) {
-                    if (pp[i]!=255) {
-                        ret = true;
-                        break;
-                    }
-                }
-            }
+            ret = msgraph_alpha_is_used(vp);
             vp.free();
             jpg.free();
         }

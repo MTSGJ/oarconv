@@ -183,7 +183,11 @@ void CSetParamDLG::OnOK()
 	stopNumEBox->GetWindowText(buf, LNAME);
 	stopNum = ttoi(buf);
 	terrainScaleEBox->GetWindowText(buf, LNAME);
-	terrainScale = (float)ttof(buf);
+	{	// 文字列全体が有限の数値であること，float への変換の前に範囲を確認する（不正な値は既定値）．ANSI/Unicode のどちらでも ts2mbs() で変換する
+		char* sc = ts2mbs(buf);		// 要 free
+		terrainScale = jbxl::TerrainTextureScaleFromString(sc);
+		if (sc != NULL) ::free(sc);
+	}
 
 	if (outputTerrainButton->GetCheck()) outputTerrain = TRUE;
 	else                                 outputTerrain = FALSE;

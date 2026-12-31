@@ -24,6 +24,7 @@ int main(int argc, char** argv)
     Buffer oarfile = init_Buffer();
     Buffer cmmnd   = init_Buffer();
     Buffer tscale  = init_Buffer();
+    bool   tscaleGiven = false;     // -t が指定された（空文字の場合 tscale.buf は NULL のまま）
 
     float xshift   = 0.0;
     float yshift   = 0.0;
@@ -46,7 +47,7 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "-f")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &infile); i++;}}
         else if (!strcmp(argv[i], "-o")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &outdir); i++;}}
         else if (!strcmp(argv[i], "-a")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &astdir); i++;}}
-        else if (!strcmp(argv[i], "-t")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &tscale); i++;}}
+        else if (!strcmp(argv[i], "-t")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &tscale); tscaleGiven = true; i++;}}
         else if (!strcmp(argv[i], "-c")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &cmmnd);  i++;}}
         else if (!strcmp(argv[i], "-s")) { if (i!=argc-1){ strtnum = atoi(argv[i+1]); i++;}}
         else if (!strcmp(argv[i], "-e")) { if (i!=argc-1){ stopnum = atoi(argv[i+1]); i++;}}
@@ -96,9 +97,11 @@ int main(int argc, char** argv)
     }
     //
     float scale = (float)TRNT_DEFAULT_TEX_SCALE;
-    if (tscale.buf!=NULL) {
-        scale = (float)atof((char*)tscale.buf);
-        if (scale<=0.0f) scale = (float)TRNT_DEFAULT_TEX_SCALE;
+    if (tscaleGiven) {
+        // 文字列全体が有限の数値であること，float への変換の前に範囲を確認する．数値でない，0以下，NaN，Inf，float の範囲外は既定値
+        bool valid = true;
+        scale = TerrainTextureScaleFromString((char*)tscale.buf, &valid);    // tscale.buf が NULL（空文字）なら不正
+        if (!valid) PRINT_MESG("%s : WARNING: invalid terrain texture scale [%s]. use default value %f\n", argv[0], tscale.buf!=NULL ? (char*)tscale.buf : "", scale);
     }
     if (format==JBXL_3D_FORMAT_OBJ   ||
         format==JBXL_3D_FORMAT_STL_A || format==JBXL_3D_FORMAT_STL_B) procJoints = false;
@@ -135,12 +138,13 @@ int main(int argc, char** argv)
     }
     else {
         if (strtnum==0) {
-            oar.ReadTerrainData();
+            int rret = oar.ReadTerrainData();       // 確保の失敗，構築数の不足は負数（terrainNum は構築した数）
             oar.SetTerrainTextureScale(scale);
             int tnum = oar.GenerateTerrainDataFile();
-            if (tnum<oar.terrainNum) {
+            if (rret<0 || tnum<oar.terrainNum) {
                 // 一部の地形を生成できなかった場合は，残りの変換を続けて，終了コードで知らせる
-                PRINT_MESG("%s : ERROR: failed to convert terrain data (%d/%d)\n", argv[0], tnum, oar.terrainNum);
+                if (rret<0) PRINT_MESG("%s : ERROR: failed to read terrain data (%d)\n", argv[0], rret);
+                if (tnum<oar.terrainNum) PRINT_MESG("%s : ERROR: failed to convert terrain data (%d/%d)\n", argv[0], tnum, oar.terrainNum);
                 exitcode = 1;
             }
             strtnum = 1;
