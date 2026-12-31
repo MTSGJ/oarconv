@@ -18,6 +18,7 @@
 #include  "MessageBoxDLG.h"
 #include  "ProgressBarDLG.h"
 #include  "ObjectsListDLG.h"
+#include  "ProcessState.h"
 
 #include  "OARTool.h"
 #pragma comment(lib, "liboarconv.lib")
@@ -25,6 +26,10 @@
 
 using namespace jbxl;
 using namespace jbxwl;
+
+
+// 保留した終了要求の通知（メインウィンドウ宛）．wParam は CProcessState::newCloseId() の番号
+#define  WM_OARCONV_CLOSE    (WM_APP + 1)
 
 
 //
@@ -56,6 +61,24 @@ public:
 
     bool     hasData;
     bool     isConverting;
+
+    CProcessState procState;    // 処理の実行状態と，処理中に受けた終了要求
+
+public:
+    // 処理中の再入と，メインウィンドウの破棄を防ぐ．begin/end は CProcessGuard を介して使用する．
+    // 新しい処理の開始は isBusy() で判断する．処理中のほか，終了要求を受けてから閉じるまでの間も true になる．
+    bool     isProcessing(void)     { return procState.isProcessing(); }
+    bool     isCloseRequested(void) { return procState.isCloseRequested(); }
+    bool     isBusy(void)           { return procState.isBusy(); }
+    void     beginProcess(void);
+    void     endProcess(void);
+
+    // 終了処理．CCloseGuard を介して使用する．
+    bool     isClosing(void)        { return procState.isClosing(); }
+    bool     beginClose(void);
+    bool     beginPostedClose(UINT id) { return procState.beginPostedClose(id); }
+    void     endClose(bool closed);
+    void     postPendingClose(void);
 
 public:
     void     setOARName(LPCTSTR name) { appParam.oarName = name; }
@@ -97,6 +120,7 @@ public:
     // オーバーライド
 public:
     virtual BOOL InitInstance();
+    virtual BOOL OnIdle(LONG lCount);
     virtual void FrameDestructor(CExTextFrame* frm);
     virtual void ViewDestructor(CExTextView* view);
 

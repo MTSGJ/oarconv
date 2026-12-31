@@ -48,6 +48,9 @@ public:
 protected:
 	afx_msg int  OnCreate(LPCREATESTRUCT lpCreateStruct);
 	afx_msg void OnInitMenu(CMenu* pMenu);
+	afx_msg void OnClose();
+	afx_msg LRESULT OnPostedClose(WPARAM wParam, LPARAM lParam);
+	void execClose(bool begun);
 	DECLARE_MESSAGE_MAP()
 public:
 //	afx_msg void OnFileSaveAs();

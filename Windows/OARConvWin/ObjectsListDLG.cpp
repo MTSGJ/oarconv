@@ -47,7 +47,7 @@ CObjectsListDLG::~CObjectsListDLG()
 
 void  CObjectsListDLG::Destroy()
 {
-    if (slctItems!=NULL) ::free(slctItems);
+    ::freeNull(slctItems);
     if (winApp!=NULL) {
         winApp->objListBox = NULL;
         winApp->updateMenuBar();
@@ -120,6 +120,9 @@ BOOL  CObjectsListDLG::OnInitDialog()
 
 void  CObjectsListDLG::OnBnClickedObjlistConv()
 {
+    if (winApp->isBusy()) return;           // 再入防止
+    CProcessGuard<COARConvWinApp> guard(winApp);
+
     listLBox = (CListBox*)GetDlgItem(IDC_LIST_OBJECTS);
     convBBox = (CButton*)GetDlgItem(IDC_OBJLIST_CONV);
 
@@ -151,6 +154,9 @@ void  CObjectsListDLG::OnBnClickedObjlistConv()
 
 void CObjectsListDLG::OnBnClickedObjlistPreview()
 {
+    if (winApp->isBusy()) return;           // 再入防止
+    CProcessGuard<COARConvWinApp> guard(winApp);
+
     listLBox = (CListBox*)GetDlgItem(IDC_LIST_OBJECTS);
     convBBox = (CButton*) GetDlgItem(IDC_OBJLIST_CONV);
 
@@ -171,7 +177,7 @@ void CObjectsListDLG::OnBnClickedObjlistPreview()
     ::free(tmp);
 
     if (slctNum>5) slctNum = 5;
-    for (int i=0; i<slctNum; i++) {
+    for (int i=0; i<slctNum && !winApp->isCloseRequested(); i++) {
         OpenPreviewWindow(slctItems[i]);
     }
     //
@@ -185,6 +191,8 @@ void CObjectsListDLG::OnBnClickedObjlistPreview()
 // ダブルクリック
 void  CObjectsListDLG::OnLbnDblclkListObjects()
 {
+    if (winApp->isBusy()) return;           // 再入防止
+
     listLBox = (CListBox*)GetDlgItem(IDC_LIST_OBJECTS);
     convBBox = (CButton*)GetDlgItem(IDC_OBJLIST_CONV);
 
@@ -250,6 +258,8 @@ void CObjectsListDLG::OnBnClickedObjlistClear()
 
 void CObjectsListDLG::OnBnClickedObjlistClose()
 {
+    if (winApp->isProcessing()) return;     // 変換中の slctItems とダイアログを破棄しない
+
     DEBUG_INFO("CObjectsListDLG OnBnClickedObjlistClose START\n");
     
     Destroy();
@@ -261,6 +271,8 @@ void CObjectsListDLG::OnBnClickedObjlistClose()
 // Close イベント
 void CObjectsListDLG::OnCancel()
 {
+    if (winApp->isProcessing()) return;     // 変換中の slctItems とダイアログを破棄しない
+
     DEBUG_INFO("CObjectsListDLG OnCancel START\n");
 
     Destroy();

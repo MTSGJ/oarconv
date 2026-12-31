@@ -23,6 +23,8 @@ BEGIN_MESSAGE_MAP(CMainFrame, CMDIFrameWnd)
 	ON_WM_DROPFILES()
 //	ON_COMMAND(ID_APP_EXIT, OnAppExit)
     ON_WM_INITMENU()
+	ON_WM_CLOSE()
+	ON_MESSAGE(WM_OARCONV_CLOSE, OnPostedClose)
 	ON_WM_SIZE()
 	ON_WM_MOVE()
 END_MESSAGE_MAP()
@@ -133,6 +135,13 @@ void CMainFrame::Dump(CDumpContext& dc) const
 
 void CMainFrame::OnDropFiles(HDROP hDropInfo)
 {
+	// 再入防止．一覧の表示中は，一覧が参照しているデータが無効になるので，メニューと同様に受け付けない
+	if (theApp.isBusy() || theApp.objListBox!=NULL) {
+		DragFinish(hDropInfo);
+		return;
+	}
+	CProcessGuard<COARConvWinApp> guard(&theApp);
+
 	int size = DragQueryFile(hDropInfo, 0, 0, 0) + 1;
 	if (size<=0) return;
 
@@ -141,9 +150,43 @@ void CMainFrame::OnDropFiles(HDROP hDropInfo)
 	CString fname = buf;
 	
 	bool ret = theApp.fileOpen(fname);
-	if (ret) theApp.showOARInfoDLG();
+	if (ret && !theApp.isCloseRequested()) theApp.showOARInfoDLG();
 
 	delete[] buf;
+}
+
+
+
+//
+// 処理中は DisPatcher() の中から呼ばれるので，ここで破棄すると，戻った後の処理が破棄済みのウィンドウを使ってしまう．
+// 処理をキャンセルして戻り，処理が終わった時点で COARConvWinApp::endProcess() が WM_OARCONV_CLOSE をポストする．
+//
+void  CMainFrame::OnClose()
+{
+	execClose(pApp==NULL || pApp->beginClose());
+}
+
+
+//
+// 保留した終了要求の通知．既に無効になった古い通知は無視する．
+//
+LRESULT  CMainFrame::OnPostedClose(WPARAM wParam, LPARAM)
+{
+	execClose(pApp!=NULL && pApp->beginPostedClose((UINT)wParam));
+	return 0;
+}
+
+
+//
+// 通常の終了処理．begun は beginClose() 又は beginPostedClose() の戻り値．
+// CMDIFrameWnd::OnClose() の後では，this は delete されている場合がある．
+//
+void  CMainFrame::execClose(bool begun)
+{
+	CCloseGuard<COARConvWinApp> guard(pApp, m_hWnd, begun);
+	if (!guard.canClose()) return;
+
+	CMDIFrameWnd::OnClose();
 }
 
 

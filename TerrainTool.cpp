@@ -12,6 +12,10 @@
 #include <cfloat>
 #include <cmath>
 
+#ifdef WIN32
+    #include "WinDisPatcher.h"      // JunkBox_Win_Lib
+#endif
+
 
 using namespace jbxl;
 
@@ -346,7 +350,7 @@ MSGraph<float>  TerrainTool::GenerateCompositionMap(void)
 
     for (int y=0; y<ysize; y++) {
 #ifdef WIN32
-        DisPatcher();
+        jbxwl::DisPatcher();
 #endif
         for (int x=0; x<xsize; x++) {
             double l = GetStartHeight((double)x, (double)y);
@@ -551,7 +555,7 @@ MSGraph<uByte>  TerrainTool::GenerateWeightedTexture(MSGraph<uByte>* vp, MSGraph
     uByte rgb[3];
     for (int j=0; j<y_lsize; j++) {
 #ifdef WIN32
-        DisPatcher();
+        jbxwl::DisPatcher();
 #endif
         int jj = j*msg.xs;
         for (int i=0; i<x_lsize; i++) {
@@ -749,7 +753,7 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
                 }
             }
 #ifdef WIN32
-            DisPatcher();   // Windows用ディスパッチャー
+            jbxwl::DisPatcher();   // Windows用ディスパッチャー
 #endif
             MSGraph<uByte> region;
             region.set(TRNT_TEXTURE_SIZE, TRNT_TEXTURE_SIZE, 3);
@@ -784,7 +788,7 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
                     uByte rgb[3];
                     for (int j=0; j<region.ys; j++) {
 #ifdef WIN32
-                        DisPatcher();
+                        jbxwl::DisPatcher();
 #endif
                         int jj = j*region.xs;
                         for (int i=0; i<region.xs; i++) {
@@ -801,7 +805,7 @@ int  TerrainTool::GenerateTexture(tList* assets, const char* outpath)
                         int cl = (!src.isNull() && src.zs<3) ? 0 : k;   // グレースケール (+アルファ) の場合はチャンネル 0 を使う
                         for (int j=0; j<region.ys; j++) {
 #ifdef WIN32
-                            DisPatcher();
+                            jbxwl::DisPatcher();
 #endif
                             int jj = j*region.xs + kk;
                             for (int i=0; i<region.xs; i++) {

@@ -291,6 +291,7 @@ void  COARConvWinApp::OnAppAbout()
 //
 void  COARConvWinApp::OnFileOpen()
 {
+    if (isBusy()) return;               // 再入防止
     CString fname = EasyGetOpenFileName(_T("Open OAR File"), m_pMainWnd->m_hWnd);
     /*
     CFileDialog fileDialog(true);
@@ -300,9 +301,10 @@ void  COARConvWinApp::OnFileOpen()
     int err = CommDlgExtendedError();
     */
 
-    if (fname.IsEmpty()) return;
+    if (fname.IsEmpty() || isBusy()) return;    // ダイアログの表示中に終了した場合もある
+    CProcessGuard<COARConvWinApp> guard(this);
     bool ret = fileOpen(fname);
-    if (ret) showOARInfoDLG();
+    if (ret && !isCloseRequested()) showOARInfoDLG();
 
     return;
 }
@@ -311,12 +313,14 @@ void  COARConvWinApp::OnFileOpen()
 //
 void  COARConvWinApp::OnFolderOpen()
 {
+    if (isBusy()) return;               // 再入防止
     CString crntd = getOARFolder();
     CString foldr = EasyGetOpenFolderName(crntd, _T("Open OAR Folder"), m_pMainWnd->m_hWnd);
-    if (foldr.IsEmpty()) return;
+    if (foldr.IsEmpty() || isBusy()) return;    // ダイアログの表示中に終了した場合もある
 
+    CProcessGuard<COARConvWinApp> guard(this);
     bool ret = folderOpenOAR(foldr);
-    if (ret) showOARInfoDLG();
+    if (ret && !isCloseRequested()) showOARInfoDLG();
 
     return;
 }
@@ -325,6 +329,7 @@ void  COARConvWinApp::OnFolderOpen()
 //
 void  COARConvWinApp::OnConvertData()
 {
+    if (isBusy()) return;               // 再入防止
     convertAllData();
     return;
 }
@@ -333,11 +338,13 @@ void  COARConvWinApp::OnConvertData()
 //
 void  COARConvWinApp::OnFileOpenQuick()
 {
+    if (isBusy()) return;               // 再入防止
     CString fname = EasyGetOpenFileName(_T("Open OAR File"), m_pMainWnd->m_hWnd);
-    if (fname.IsEmpty()) return;
+    if (fname.IsEmpty() || isBusy()) return;    // ダイアログの表示中に終了した場合もある
 
+    CProcessGuard<COARConvWinApp> guard(this);
     bool ret = fileOpen(fname);
-    if (!ret) return;
+    if (!ret || isCloseRequested()) return;
 
     convertAllData();
     return;
@@ -347,12 +354,14 @@ void  COARConvWinApp::OnFileOpenQuick()
 //
 void  COARConvWinApp::OnFolderOpenQuick()
 {
+    if (isBusy()) return;               // 再入防止
     CString crntd = getOARFolder();
     CString foldr = EasyGetOpenFolderName(crntd, _T("Open OAR Folder"), m_pMainWnd->m_hWnd);
-    if (foldr.IsEmpty()) return;
+    if (foldr.IsEmpty() || isBusy()) return;    // ダイアログの表示中に終了した場合もある
 
+    CProcessGuard<COARConvWinApp> guard(this);
     bool ret = folderOpenOAR(foldr);
-    if (!ret) return;
+    if (!ret || isCloseRequested()) return;
 
     convertAllData();
     return;
@@ -362,6 +371,7 @@ void  COARConvWinApp::OnFolderOpenQuick()
 //
 void  COARConvWinApp::OnObjectsList()
 {
+    if (isBusy()) return;               // 再入防止
     if (objListBox == NULL) {
         tList* objlist = oarTool.GetObjectsList();
         if (objlist != NULL) {
@@ -379,6 +389,7 @@ void  COARConvWinApp::OnObjectsList()
 //
 void  COARConvWinApp::OnLogWindow()
 {
+    if (isClosing()) return;            // ドキュメントの破棄中に，新しいドキュメントを作らない
     if (pLogFrame == NULL) {
         pLogFrame = ExecLogWnd(pDocTemplLOG, _T("Log Window"), this);
         pLogDoc = pLogFrame->pDoc;
@@ -392,6 +403,7 @@ void  COARConvWinApp::OnLogWindow()
 
 void  COARConvWinApp::OnOutFormatDialog()
 {
+    if (isBusy()) return;               // 処理中に出力形式やパスを変更しない
     COutFormatDLG* setdlg = new COutFormatDLG(&appParam, m_pMainWnd);
     if (setdlg == NULL) return;
     setdlg->DoModal();
@@ -444,6 +456,7 @@ void  COARConvWinApp::OnOutFormatDialog()
 
 void  COARConvWinApp::OnSettingDialog()
 {
+    if (isBusy()) return;               // 処理中に設定やパスを変更しない
     CSetParamDLG* setdlg = new CSetParamDLG(&appParam, m_pMainWnd);
     if (setdlg == NULL) return;
     setdlg->DoModal();
@@ -490,6 +503,81 @@ void  COARConvWinApp::OnSettingDialog()
 
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
+// 処理の実行状態の管理．ProcessState.h も参照
+//
+
+void  COARConvWinApp::beginProcess(void)
+{
+    procState.begin();
+    updateMenuBar();
+}
+
+
+//
+// 一番外側の処理が終わった時点で，処理中に受けた終了要求があれば，終了の通知を送る．
+// デストラクタ（CProcessGuard）から呼ばれるので，ここでは WM_CLOSE の送信やウィンドウの破棄は行わない．
+// ポストした通知は，呼び出し元の後処理が全て終わって，メッセージループに戻ってから処理される．
+//
+void  COARConvWinApp::endProcess(void)
+{
+    procState.end();
+
+    if (!isProcessing()) isConverting = false;      // 例外などで途中で抜けた場合のため
+    postPendingClose();
+    updateMenuBar();
+}
+
+
+//
+// 保留した終了要求があり，処理が全て終わっていれば，終了の通知（WM_OARCONV_CLOSE）をポストする．
+// 失敗した場合（メッセージキューが一杯など）は要求を残し，OnIdle() でもう一度試みる．
+//
+void  COARConvWinApp::postPendingClose(void)
+{
+    if (!procState.needPostClose() || pMainFrame==NULL) return;
+
+    if (pMainFrame->PostMessage(WM_OARCONV_CLOSE, (WPARAM)procState.newCloseId())) procState.setClosePosted();
+}
+
+
+BOOL  COARConvWinApp::OnIdle(LONG lCount)
+{
+    postPendingClose();
+
+    return CWinApp::OnIdle(lCount);
+}
+
+
+//
+// WM_CLOSE を受けた時に呼ばれる．true を返した場合だけ，通常の終了処理を実行してよい．
+// 処理中の場合は，処理をキャンセルして false を返す（ウィンドウを破棄してはならない）．
+//
+bool  COARConvWinApp::beginClose(void)
+{
+    if (procState.beginClose()) return true;
+
+    if (procState.isProcessing()) {
+        // 処理のループは，グローバルカウンタ（子カウンタの場合もある）の cancel を確認している
+        if (GLCounter!=NULL) GLCounter->cancel = true;
+        CVCounter* counter = GetUsableGlobalCounter();
+        if (counter!=NULL) counter->cancel = true;
+    }
+    return false;
+}
+
+
+//
+// 通常の終了処理の後で呼ばれる．closed が false なら，終了が取り消されたので，再び操作できるようにする．
+//
+void  COARConvWinApp::endClose(bool closed)
+{
+    procState.endClose(closed);
+    if (!closed) updateMenuBar();
+}
+
+
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////
 //
 
 bool  COARConvWinApp::fileOpen(CString fname)
@@ -515,7 +603,11 @@ Buffer  COARConvWinApp::extractOARfile(CString fname, int* filenum)
     if (filenum!=NULL) *filenum = 0;
     //
     PRINT_MESG("COARConvWinApp::extractOARfile: Wait a minute. Extracting OAR file... (%s)\n", fn);
-    DisPatcher();
+    jbxwl::DisPatcher();
+    if (isCloseRequested()) {       // 終了するので，読み込みと解凍を始めない
+        ::free(fn);
+        return dec;
+    }
     Buffer enc = read_Buffer_file(fn);
     if (!is_gz_data(enc)) {
         PRINT_MESG("COARConvWinApp::extractOARfile: %s is not OAR file!!\n", fn);
@@ -596,6 +688,10 @@ bool  COARConvWinApp::fileOpenOAR(CString fname)
 
     int filenum;
     Buffer dec = extractOARfile(fname, &filenum);
+    if (isCloseRequested()) {       // カウンタを作る前に終了要求を受けた．エラーは表示しない
+        free_Buffer(&dec);
+        return false;
+    }
     if (dec.vldsz<=0) {
         MessageBoxDLG(IDS_STR_ERROR, IDS_STR_NOT_OAR, MB_OK, pMainFrame);
         return false;
@@ -606,6 +702,7 @@ bool  COARConvWinApp::fileOpenOAR(CString fname)
         progress->SetTitle("Saving files from OAR file...");
         progress->Start(filenum);
         SetGlobalCounter(progress);
+        if (isCloseRequested()) progress->cancel = true;     // カウンタの設定前に終了要求を受けていた
     }
     
     CString path = get_file_path_t(fname);      // パス名
@@ -638,10 +735,11 @@ bool  COARConvWinApp::fileOpenOAR(CString fname)
         }
         else {
             PRINT_MESG("COARConvWinApp::fileOpenOAR: ERROR: failed to extract OAR file (%d).\n", ret);
-            MessageBoxDLG(IDS_STR_ERROR, IDS_STR_ERR_EXTRACT, MB_OK, pMainFrame);
+            if (!isCloseRequested()) MessageBoxDLG(IDS_STR_ERROR, IDS_STR_ERR_EXTRACT, MB_OK, pMainFrame);
         }
         return false;
     }
+    if (isCloseRequested()) return false;       // 展開の最後で終了要求を受けた
 
     bool chk = oarTool.GetDataInfo();
     if (!chk) {
@@ -758,6 +856,8 @@ void  COARConvWinApp::setupParameters(CString path, CString file, CString oarf)
 //
 void  COARConvWinApp::convertAllData()
 {
+    CProcessGuard<COARConvWinApp> guard(this);
+
     isConverting = true;
     updateMenuBar();
 
@@ -765,7 +865,10 @@ void  COARConvWinApp::convertAllData()
     oarTool.ClearOutputErrorNum();
 
     int num = _convertAllData();
-    if (num >= 0) {
+    if (isCloseRequested()) {
+        // 終了するので，結果は表示しない
+    }
+    else if (num >= 0) {
         // 出力に失敗したファイルがある場合は知らせる（全ての形式）
         if (oarTool.GetOutputErrorNum() > 0) {
             CString errformat;
@@ -823,10 +926,12 @@ int   COARConvWinApp::_convertAllData()
         //
         if (mbox != NULL) delete mbox;
         // 一部の地形を生成できなかった場合は知らせて，オブジェクトの変換を続ける
-        if (rret < 0 || num < oarTool.terrainNum) {
+        if ((rret < 0 || num < oarTool.terrainNum) && !isCloseRequested()) {
             MessageBoxDLG(IDS_STR_ERROR, IDS_STR_ERR_TERRAIN, MB_OK, m_pMainWnd);
         }
     }
+    // 地形の生成にはカウンタが無く，途中ではキャンセルできない．終了要求があれば，オブジェクトの変換は始めない
+    if (isCloseRequested()) return -1;
     //
     if (stopnum != 0) {
         CProgressBarDLG* progress = new CProgressBarDLG(IDD_PROGBAR, _T(""), TRUE);
@@ -839,6 +944,7 @@ int   COARConvWinApp::_convertAllData()
             else                                                 progress->SetTitle("Convert to STL Files");
             progress->Start(prognum);
             SetGlobalCounter(progress);
+            if (isCloseRequested()) progress->cancel = true;     // カウンタの設定前に終了要求を受けていた
         }
         //
         num = oarTool.GenerateObjectFromDataIndex(strtnum, stopnum, false, (char*)comDecomp.buf);
@@ -857,6 +963,8 @@ int   COARConvWinApp::_convertAllData()
 
 void  COARConvWinApp::convertSelectedData(int* selectedObjs, int selectedNums)
 {
+    CProcessGuard<COARConvWinApp> guard(this);
+
     isConverting = true;
     updateMenuBar();
     oarTool.MakeOutputFolder();
@@ -864,7 +972,10 @@ void  COARConvWinApp::convertSelectedData(int* selectedObjs, int selectedNums)
 
     //
     int num = _convertSelectedData(selectedObjs, selectedNums);
-    if (num >= 0) {
+    if (isCloseRequested()) {
+        // 終了するので，結果は表示しない
+    }
+    else if (num >= 0) {
         // 出力に失敗したファイルがある場合は知らせる（全ての形式）
         if (oarTool.GetOutputErrorNum() > 0) {
             CString errformat;
@@ -909,6 +1020,7 @@ int   COARConvWinApp::_convertSelectedData(int* selectedObjs, int objNums)
         else                                                  progress->SetTitle("Convert to STL Files");
         progress->Start(prognum);
         SetGlobalCounter(progress);
+        if (isCloseRequested()) progress->cancel = true;     // カウンタの設定前に終了要求を受けていた
     }
     //
     num = oarTool.GenerateObjectFromDataList(selectedObjs, objNums, false, (char*)comDecomp.buf);
@@ -926,13 +1038,19 @@ int   COARConvWinApp::_convertSelectedData(int* selectedObjs, int objNums)
 
 void  COARConvWinApp::convertOneData(int index)
 {
+    if (isBusy()) return;               // 再入防止
+    CProcessGuard<COARConvWinApp> guard(this);
+
     isConverting = true;
     updateMenuBar();
     oarTool.MakeOutputFolder();
     oarTool.ClearOutputErrorNum();
     //
     int num = _convertOneData(index);
-    if (num >= 0) {
+    if (isCloseRequested()) {
+        // 終了するので，結果は表示しない
+    }
+    else if (num >= 0) {
         // 出力に失敗したファイルがある場合は知らせる（全ての形式）
         if (oarTool.GetOutputErrorNum() > 0) {
             CString errformat;
@@ -980,6 +1098,10 @@ int   COARConvWinApp::_convertOneData(int index)
 void  COARConvWinApp::solidOpenBrep(BREP_SOLID* solid, LPCTSTR title, int num)
 {
     if (solid == NULL) return;
+    if (isCloseRequested()) {       // 終了するので，プレビューを開かない
+        delete solid;
+        return;
+    }
 
     CExFrame* pfrm = CreateDocFrmView(pDocTemplBREP, this);
     if (pfrm != NULL) {
@@ -1051,7 +1173,7 @@ void  COARConvWinApp::updateMenuBar(CMenu* menu)
     menu->EnableMenuItem(ID_OBJ_LIST, MF_BYCOMMAND | MF_ENABLED);
 
     //
-    if (isConverting) {
+    if (isConverting || isBusy()) {
         menu->EnableMenuItem(ID_FILE_OPEN, MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);
         menu->EnableMenuItem(ID_FOLDER_OPEN, MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);
         menu->EnableMenuItem(ID_FILE_QUICK, MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);

@@ -48,6 +48,9 @@
     <ClInclude Include="ParameterSet.h">
       <Filter>ヘッダ</Filter>
     </ClInclude>
+    <ClInclude Include="ProcessState.h">
+      <Filter>ヘッダ</Filter>
+    </ClInclude>
     <ClInclude Include="ObjectsListDLG.h">
       <Filter>ヘッダ</Filter>
     </ClInclude>

@@ -19,6 +19,10 @@
 #include <stdint.h>
 #include <zlib.h>
 
+#ifdef WIN32
+    #include "WinDisPatcher.h"      // JunkBox_Win_Lib
+#endif
+
 #ifndef WIN32
     #include <fcntl.h>
 #endif
@@ -1240,7 +1244,7 @@ int  OARTool::GenerateTerrainDataFile(void)
             else PRINT_MESG("OARTool::GenerateTerrainDataFile: ERROR: terrain %d: only %d of %d sub region meshes were generated.\n", num, gnum, rnum);
             num++;
 #ifdef WIN32
-            DisPatcher(); 
+            jbxwl::DisPatcher(); 
 #endif
         }
         else {

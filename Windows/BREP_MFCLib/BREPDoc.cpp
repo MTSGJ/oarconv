@@ -42,6 +42,9 @@ CBREPDoc::CBREPDoc()
 CBREPDoc::~CBREPDoc()
 {
 	if (Solid != NULL) {
+		// カウンタの表示中にメッセージが処理されるので，その間にメインウィンドウが閉じて，二重に破棄されるのを防ぐ
+		CProcessGuard<COARConvWinApp> guard(WinApp);
+
 		CString  tname = Title + _T(" deleting data");
 		CProgressBarDLG* counter = new CProgressBarDLG(IDD_PROGBAR, (LPCTSTR)tname);
 		Solid->counter = counter;
