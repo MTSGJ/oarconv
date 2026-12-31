@@ -11,7 +11,7 @@
 IMPLEMENT_DYNAMIC(CShowOBJInfoDLG, CDialogEx)
 
 
-CShowOBJInfoDLG::CShowOBJInfoDLG(char* obj, OARTool oar, CWnd* pParent)
+CShowOBJInfoDLG::CShowOBJInfoDLG(char* obj, OARTool& oar, CWnd* pParent)
 	: CDialogEx(CShowOBJInfoDLG::IDD, pParent)
 {
 	shape = oar.getAbstractObject(obj);

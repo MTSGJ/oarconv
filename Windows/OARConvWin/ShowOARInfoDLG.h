@@ -20,7 +20,7 @@ public:
 	CStatic* numSBox;
 
 public:
-	CShowOARInfoDLG(OARTool oar, CWnd* pParent=NULL);   // 標準コンストラクター
+	CShowOARInfoDLG(const OARTool& oar, CWnd* pParent=NULL);   // 標準コンストラクター
 	virtual ~CShowOARInfoDLG();
 
 	virtual BOOL  OnInitDialog();

@@ -11,7 +11,7 @@
 IMPLEMENT_DYNAMIC(CShowOARInfoDLG, CDialogEx)
 
 
-CShowOARInfoDLG::CShowOARInfoDLG(OARTool oar, CWnd* pParent)
+CShowOARInfoDLG::CShowOARInfoDLG(const OARTool& oar, CWnd* pParent)
 	: CDialogEx(CShowOARInfoDLG::IDD, pParent)
 {
 	regionName   = (char*)oar.regionName.buf;
