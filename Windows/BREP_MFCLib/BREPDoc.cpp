@@ -166,10 +166,10 @@ BOOL CBREPDoc::OnOpenDocument(LPCTSTR lpszPathName)
 	Solid->counter->DeleteChildCounter();
 
 	if (vfno<=0) {
-		if (vfno==-1) {
+		if (vfno==JBXL_ARGS_ERROR) {
 			MessageBox(pFrame->m_hWnd, _T("CBREPDoc::OnOpenDocument: Solid is NULL"), _T("Error"), MB_OK);
 		}
-		else if (vfno==-3) {
+		else if (vfno==JBXL_CANCEL) {
 			MessageBox(pFrame->m_hWnd, _T("CBREPDoc::OnOpenDocument: Canceled"), _T("Cancel"), MB_OK);
 			pFrame->cancelOperation = TRUE;
 		}
