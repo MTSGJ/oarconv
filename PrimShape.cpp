@@ -159,6 +159,7 @@ void  PrimBaseShape::init(void)
 
     // AffineTrans は自身のコンストラクタで初期化される．
     RotationFinite  = true;
+    XMLValueError   = false;
 
     for (int i=0; i<PRIM_MATERIAL_NUM; i++) materialParam[i].init();
     for (int i=0; i<PRIM_MATERIAL_NUM; i++) materialName[i] = init_Buffer();
@@ -264,6 +265,21 @@ void  PrimBaseShape::GenerateBaseParam(int type)
 }
 
 
+// 位置・回転・スケールの XML の要素の値を読む（GetBaseParamFromXML()）．以前の get_xml_float_content_bystr() と同じく float の値．
+// 要素が無い場合は従来どおり 0.0（欠損値の仕様）．値が数値でない，有限でない，float の範囲外，又はロケールに依存しない変換が
+// できない場合は，0.0 や NaN を正常な値として使わないように error を true にする（呼出し側でオブジェクトを出力しない）．
+static double  _prim_xml_float(tXML* xml, const char* tag, bool& error)
+{
+    float val = 0.0f;
+    if (get_xml_float_content_bystr_checked(xml, tag, &val)<0) {
+        PRINT_MESG("PrimBaseShape::GetBaseParamFromXML: ERROR: invalid number in %s (or no more memory)\n", tag);
+        error = true;
+        return 0.0;
+    }
+    return (double)val;
+}
+
+
 /**
 OARの object用 XMLデータをから基本形状データを読み込む．
 
@@ -274,6 +290,7 @@ OARの object用 XMLデータをから基本形状データを読み込む．
 void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base, bool baseRotationFinite)
 {
     if (xml==NULL) return;
+    XMLValueError = false;
     init();
 
     // Object Name
@@ -365,12 +382,12 @@ void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base, b
     for (int i=0; i<PRIM_MATERIAL_NUM; i++) materialParam[i].texture.setAlphaMode(MATERIAL_ALPHA_BLENDING);
 
     //
-    double gposx = (double)get_xml_float_content_bystr(xml, "<GroupPosition><X>");
-    double gposy = (double)get_xml_float_content_bystr(xml, "<GroupPosition><Y>");
-    double gposz = (double)get_xml_float_content_bystr(xml, "<GroupPosition><Z>");
-    double oposx = (double)get_xml_float_content_bystr(xml, "<OffsetPosition><X>");
-    double oposy = (double)get_xml_float_content_bystr(xml, "<OffsetPosition><Y>");
-    double oposz = (double)get_xml_float_content_bystr(xml, "<OffsetPosition><Z>");
+    double gposx = _prim_xml_float(xml, "<GroupPosition><X>", XMLValueError);
+    double gposy = _prim_xml_float(xml, "<GroupPosition><Y>", XMLValueError);
+    double gposz = _prim_xml_float(xml, "<GroupPosition><Z>", XMLValueError);
+    double oposx = _prim_xml_float(xml, "<OffsetPosition><X>", XMLValueError);
+    double oposy = _prim_xml_float(xml, "<OffsetPosition><Y>", XMLValueError);
+    double oposz = _prim_xml_float(xml, "<OffsetPosition><Z>", XMLValueError);
     if (base!=NULL) {
         affineTrans.setShift(oposx, oposy, oposz);
         affineTrans.setShift(base->execRotation(affineTrans.getShift()));
@@ -380,11 +397,12 @@ void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base, b
         affineTrans.setShift(gposx+oposx, gposy+oposy, gposz+oposz);
     }
         
-    double rotx = (double)get_xml_float_content_bystr(xml, "<RotationOffset><X>");
-    double roty = (double)get_xml_float_content_bystr(xml, "<RotationOffset><Y>");
-    double rotz = (double)get_xml_float_content_bystr(xml, "<RotationOffset><Z>");
-    double rots = (double)get_xml_float_content_bystr(xml, "<RotationOffset><W>");
+    double rotx = _prim_xml_float(xml, "<RotationOffset><X>", XMLValueError);
+    double roty = _prim_xml_float(xml, "<RotationOffset><Y>", XMLValueError);
+    double rotz = _prim_xml_float(xml, "<RotationOffset><Z>", XMLValueError);
+    double rots = _prim_xml_float(xml, "<RotationOffset><W>", XMLValueError);
     // 回転は計算の途中（Quaternion::normalize()）で，NaN を含む場合も単位回転になるので，正規化と合成の前に検査結果を記録する．
+    // 数値でない値（NaN，Inf を含む）は _prim_xml_float() で XMLValueError になり，オブジェクトを出力しない（単位回転にしない）．
     // 全成分が 0 又は要素が無い場合は有限値なので，従来どおり単位回転として扱う．
     // 子プリムでは，ルートプリムの回転が有限値でなければ，合成した回転も無効とする．
     // 現在，この結果を使うのはリンデンツリーの生成（TreeTool::GenerateLindenTree()）だけである．
@@ -399,9 +417,9 @@ void  PrimBaseShape::GetBaseParamFromXML(tXML* xml, AffineTrans<double>* base, b
         affineTrans.setRotation(base->getRotation() * crot);
     }
     
-    double sclx = (double)get_xml_float_content_bystr(xml, "<Scale><X>");
-    double scly = (double)get_xml_float_content_bystr(xml, "<Scale><Y>");
-    double sclz = (double)get_xml_float_content_bystr(xml, "<Scale><Z>");
+    double sclx = _prim_xml_float(xml, "<Scale><X>", XMLValueError);
+    double scly = _prim_xml_float(xml, "<Scale><Y>", XMLValueError);
+    double sclz = _prim_xml_float(xml, "<Scale><Z>", XMLValueError);
     affineTrans.setScale(sclx, scly, sclz);
     affineTrans.computeMatrix();
 
@@ -985,6 +1003,17 @@ PrimBaseShape*  jbxl::CreatePrimBaseShapesFromXML(tXML* xml, tList* rsclist, int
         }
         else {          // 子プリム
             rparam.GetBaseParamFromXML(lp->altp, &base, base_rotation_finite);
+        }
+        if (rparam.XMLValueError) {
+            // 位置・回転・スケールに数値でない値がある．0.0 や単位回転で代用して誤った配置で出力しないように，オブジェクト全体を出力しない
+            PRINT_MESG("CreatePrimBaseShapesFromXML: ERROR: invalid position/rotation/scale value in %s (prim %d). the object is not output.\n",
+                        (rparam.ObjectName.buf!=NULL) ? (const char*)rparam.ObjectName.buf : "", n);
+            rparam.free();
+            for (int i=0; i<n; i++) shapes[i].free();
+            ::free(shapes);
+            base.free();
+            del_tList(&lptop);
+            return NULL;
         }
         rparam.GetMaterialParams(rsclist);
         new(&shapes[n]) PrimBaseShape();

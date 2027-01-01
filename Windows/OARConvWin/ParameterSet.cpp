@@ -71,9 +71,13 @@ void  CParameterSet::readConfigFile(void)
 		if (sbuf.buf != NULL) terrainScale = jbxl::TerrainTextureScaleFromString((char*)sbuf.buf);
 		free_Buffer(&sbuf);
 	}
-	xShift        = get_float_param_tList(lt, "xShift", xShift);
-	yShift        = get_float_param_tList(lt, "yShift", yShift);
-	zShift        = get_float_param_tList(lt, "zShift", zShift);
+	{	// xShift 等は，数値でない値（有限でない，ロケールに依存しない変換ができない場合を含む）を NaN や 0.0 にせず，既定値（現在の値）のままにする．
+		// 設定ファイルは本プログラムが書くので，不正な値は壊れたファイルとして扱う（キーが無い場合も現在の値のまま）．
+		float shift = 0.0f;
+		if (get_float_param_tList_checked(lt, "xShift", &shift) > 0) xShift = shift;
+		if (get_float_param_tList_checked(lt, "yShift", &shift) > 0) yShift = shift;
+		if (get_float_param_tList_checked(lt, "zShift", &shift) > 0) zShift = shift;
+	}
 
 	prefixOAR     = get_tstr_param_tList(lt, "prefixOAR", (LPCTSTR)prefixOAR);
 	prefixDAE     = get_tstr_param_tList(lt, "prefixDAE", (LPCTSTR)prefixDAE);

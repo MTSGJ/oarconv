@@ -6,7 +6,7 @@
 @file  PrimShape.h
 
 @author  Fumi.Iseki 
-@date    2026/12/27
+@date    2027/01/01
 
 @sa http://opensimulator.org/
 @sa OpenSim/Region/Physics/Meshing/PrimMesher.cs
@@ -184,6 +184,7 @@ public:
 
     AffineTrans<double> affineTrans;
     bool    RotationFinite;     // XML の回転（RotationOffset）が正規化の前に有限値だったか（子プリムではルートプリムの回転も含む）
+    bool    XMLValueError;      // XML の位置・回転・スケールの要素に数値でない値があった（GetBaseParamFromXML()．要素が無い場合は従来どおり 0.0 でエラーではない）
     MaterialParam materialParam[PRIM_MATERIAL_NUM];
     Buffer  materialName[PRIM_MATERIAL_NUM];
 

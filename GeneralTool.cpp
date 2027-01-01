@@ -3,7 +3,7 @@
 @file   GeneralTool.cpp
 
 @author Fumi.Iseki 
-@date   2026/12/30
+@date   2027/01/01
 */
 
 #include "GeneralTool.h"
@@ -186,14 +186,24 @@ tList*  jbxl::selectJointsFromXMLTemplate(SkinJointData* joints, tXML* joints_te
             Vector<float>* vec = (Vector<float>*)malloc(sizeof(Vector<float>));
             if (vec!=NULL) {
                 new(vec) Vector<float>();
-                vec->x = get_xml_float_content_bystr(xml, "<extra><technique><tip_x>");     // <technique profile="blender"><tip_x>
-                vec->y = get_xml_float_content_bystr(xml, "<extra><technique><tip_y>");
-                vec->z = get_xml_float_content_bystr(xml, "<extra><technique><tip_z>");
+                // <technique profile="blender"><tip_x>．要素が無い場合は従来どおり 0.0．数値でない値（ロケールに依存しない変換ができない
+                // 場合を含む）は NaN 等を使わず，警告して要素が無い場合と同じ 0.0 にする（tip はボーンの向きの表示用で，変形には使わない）．
+                const char* tip_tag[3] = {"<extra><technique><tip_x>", "<extra><technique><tip_y>", "<extra><technique><tip_z>"};
+                float tip[3] = {0.0f, 0.0f, 0.0f};
+                for (int k=0; k<3; k++) {
+                    if (get_xml_float_content_bystr_checked(xml, tip_tag[k], &tip[k])<0) {
+                        PRINT_MESG("JBXL::selectJointsFromXMLTemplate: WARNING: invalid number in %s of joint %s. use 0.0\n", tip_tag[k], (char*)name.buf);
+                        tip[k] = 0.0f;
+                    }
+                }
+                vec->x = tip[0];
+                vec->y = tip[1];
+                vec->z = tip[2];
                 xml->ldat.ptr = (void*)vec;
                 xml->ldat.sz  = sizeof(Vector<float>);
             }
             //
-            xml->ctrl_alt = TREE_KEEP_NODE;         // ctrl は get_xml_float_content_bystr() で使用しているので，使用不可
+            xml->ctrl_alt = TREE_KEEP_NODE;         // ctrl は get_xml_float_content_bystr_checked() で使用しているので，使用不可
             id++;
         }
     }

@@ -2,7 +2,7 @@
 @brief   Convert OAR Files to Collada Files
 
 @author  Fumi.Iseki and Austin Tate
-@date    2026/12/29
+@date    2027/01/01
 @version 2.0.0
 */
 
@@ -14,7 +14,8 @@ using namespace jbxl;
 
 int main(int argc, char** argv)
 {
-    setlocale(LC_NUMERIC, "");      // 数字表記．システムから．
+    // setlocale(LC_NUMERIC, "") は呼ばない（"C" ロケールのまま）．ロケールによっては小数点が ',' になり，
+    // DAE，OBJ，STL，glTF の数値が不正な書式になる．
     int exitcode = 0;
 
     Buffer inpdir  = init_Buffer();
@@ -51,9 +52,20 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "-c")) { if (i!=argc-1){ copy_s2Buffer(argv[i+1], &cmmnd);  i++;}}
         else if (!strcmp(argv[i], "-s")) { if (i!=argc-1){ strtnum = atoi(argv[i+1]); i++;}}
         else if (!strcmp(argv[i], "-e")) { if (i!=argc-1){ stopnum = atoi(argv[i+1]); i++;}}
-        else if (!strcmp(argv[i], "-x")) { if (i!=argc-1){ xshift = (float)atof(argv[i+1]); i++;}}
-        else if (!strcmp(argv[i], "-y")) { if (i!=argc-1){ yshift = (float)atof(argv[i+1]); i++;}}
-        else if (!strcmp(argv[i], "-z")) { if (i!=argc-1){ zshift = (float)atof(argv[i+1]); i++;}}
+        else if (!strcmp(argv[i], "-x") || !strcmp(argv[i], "-y") || !strcmp(argv[i], "-z")) {
+            // 文字列全体が有限の数値であること（小数点は '.'．float の範囲外を含む不正な値は 0.0 にせずエラー）
+            if (i!=argc-1) {
+                float shift = 0.0f;
+                if (!str_to_float_finite(argv[i+1], &shift)) {
+                    PRINT_MESG("%s : ERROR: invalid value of option %s [%s]\n", argv[0], argv[i], argv[i+1]);
+                    exit(1);
+                }
+                if      (argv[i][1]=='x') xshift = shift;
+                else if (argv[i][1]=='y') yshift = shift;
+                else                      zshift = shift;
+                i++;
+            }
+        }
         //
         else if (!strcmp(argv[i], "-d")) { DebugMode = ON;}
         else if (!strcmp(argv[i], "-h")) { oarconv_help(stdout); exit(0);}

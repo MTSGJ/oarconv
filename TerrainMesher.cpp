@@ -214,12 +214,13 @@ void  TerrainMesh::GenerateMeshData(Vector<float> shift, bool autoseabed)
         }
     }
 
-    ComputeTriNormals();
+    ComputeTriNormals(xs, ys);
     SetupTriArray(shift);
 }
 
 
-void  TerrainMesh::ComputeTriNormals(void)
+// gridXs, gridYs: 法線を補う格子 (壁を含む) の大きさ．0 なら補わない
+void  TerrainMesh::ComputeTriNormals(int gridXs, int gridYs)
 {
     int tnum = (int)terrainTriIndex.size();
     for (int i=0; i<tnum; i++) {
@@ -231,6 +232,23 @@ void  TerrainMesh::ComputeTriNormals(void)
     }
     int nnum = (int)normals.size();
     for (int i=0; i<nnum; i++) normals[i] = normals[i].normalize();
+
+    // 海底の壁の角 (同じ位置の頂点が重なる) 等，面積 0 の面にしか使われない頂点の法線は零ベクトルになるので，
+    // 格子で隣接する頂点の法線から補う．地形の格子 (壁を含む) は全体を 1つの滑らかな曲面として法線を計算しているので，
+    // 格子の隣接 (8近傍) を同じスムージング領域として扱う．海底面 (格子の後の 4頂点) は対象外．零でない法線は変更しない
+    if (gridXs>0 && gridYs>0 && (long long)gridXs*gridYs<=(long long)nnum) {
+        int invalid = 0;
+        int remain = FillZeroGridNormals(normals, gridXs, gridYs, 0, &invalid);
+        if (remain<0) {         // 作業領域の確保の失敗 (法線は変更されていない)
+            PRINT_MESG("TerrainMesh::ComputeTriNormals(): ERROR: failed to restore zero normals (no more memory).\n");
+        }
+        else if (remain>0) {
+            DEBUG_MODE PRINT_MESG("TerrainMesh::ComputeTriNormals(): %d normals could not be restored.\n", remain);
+        }
+        if (invalid>0) {
+            PRINT_MESG("TerrainMesh::ComputeTriNormals(): WARNING: %d normals are not finite.\n", invalid);
+        }
+    }
 
     return;
 }

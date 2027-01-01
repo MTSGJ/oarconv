@@ -3,7 +3,7 @@
 
 @file    LindenAvatar.cpp
 @author  Fumi.Iseki
-@date    2026/12/27
+@date    2027/01/01
 
 @sa Viewer_Source: indra/llappearance/llpolymesh.cpp, llpolymorph.cpp, lldriverparam.cpp, llpolyskeletaldistortion.cpp
 @sa Viewer_Source: indra/llappearance/llavatarjointmesh.cpp, llavatarappearance.cpp, llavatarappearancedefines.cpp
@@ -455,7 +455,7 @@ static bool  xml_attr_double(tXML* node, const char* name, double& val)
     std::string s;
     if (!xml_attr(node, name, s)) return false;
     char* end = NULL;
-    double d = strtod(s.c_str(), &end);
+    double d = strtod_c(s.c_str(), &end);
     if (end==s.c_str() || !std::isfinite(d) || fabs(d)>LAVATAR_MAX_XML_VALUE) {
         xml_value_error = true;
         return false;
@@ -481,7 +481,7 @@ static bool  xml_attr_vec3(tXML* node, const char* name, double v[3])
     double t[3];
     for (int i=0; i<3; i++) {
         char* end = NULL;
-        t[i] = strtod(p, &end);
+        t[i] = strtod_c(p, &end);
         if (end==p || !std::isfinite(t[i]) || fabs(t[i])>LAVATAR_MAX_XML_VALUE) {
             xml_value_error = true;
             return false;

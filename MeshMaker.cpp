@@ -807,6 +807,19 @@ static tList*  _get_llmesh_submesh_list(tXML* xml, const char* key, const char* 
 }
 
 
+// LLSD の <real>，<integer> の内容の数値を読む．数値でない，有限でない，又はロケールに依存しない変換ができない場合は
+// error を true にして 0.0 を返す（0.0 や NaN を正常な値として使わない．呼出し側でエラーにする）．
+static double  _llsd_number(const char* str, bool& error)
+{
+    double val = 0.0;
+    if (!str_to_double_finite(str, &val)) {
+        error = true;
+        return 0.0;
+    }
+    return val;
+}
+
+
 /**
 SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
 
@@ -819,7 +832,8 @@ SkinJointDataFromLLMesh() の処理のうち，XML からの読み出しの部�
 
 @param skin スキン情報の XML．
 
-@return  生成した SkinJointData へのポインタ．joint_names が無い場合は NULL．@n
+@return  生成した SkinJointData へのポインタ．joint_names が無い場合，及び行列の要素に数値でない値（有限でない，ロケールに依存しない
+         変換ができない場合を含む）がある場合は NULL．@n
          行列を確保できなかった場合，その行列はエラー状態 (AffineTrans::is_error()) になる（出力側で無効なスキンデータとして扱う）．
 */
 SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
@@ -869,9 +883,14 @@ SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
         tXML* cn = poffset->next;
         while (cn!=NULL && cn->ldat.id!=XML_CONTENT_NODE) cn = cn->ysis;
         if (cn!=NULL && cn->ldat.key.buf!=NULL) {
-            skin_joint->pelvis_offset = atof((char*)cn->ldat.key.buf);
+            double poff = 0.0;      // 数値でない（ロケールに依存しない変換ができない場合を含む）値は使わない（従来どおり警告して無視）
+            if (str_to_double_finite((char*)cn->ldat.key.buf, &poff)) skin_joint->pelvis_offset = poff;
+            else PRINT_MESG("WARNING: SkinJointDataFromSkinXML: pelvis_offset is not a finite number. ignored.\n");
         }
     }   
+
+    // 行列の要素に数値でない値（ロケールに依存しない変換ができない場合を含む）がある場合は，スキンデータ全体を無効にする (value_error)
+    bool value_error = false;
 
     // bind_shape_matrix  4x4 matrix
     // array の先頭の要素から順に 16個を読む（real と integer の両方．ビューアーの LLMeshSkinInfo::fromLLSD() と同じく
@@ -890,7 +909,7 @@ SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
             if (pp->next!=NULL) {
                 int i = idx%4 + 1;
                 int j = idx/4 + 1;
-                skin_joint->bind_shape.element(i, j, atof((char*)pp->next->ldat.key.buf));
+                skin_joint->bind_shape.element(i, j, _llsd_number((char*)pp->next->ldat.key.buf, value_error));
                 idx++;
             }
             pp = pp->ysis;
@@ -911,7 +930,7 @@ SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
                     if (pp->next!=NULL) {
                         int i = idx%4 + 1;
                         int j = idx/4 + 1;
-                        skin_joint->inverse_bind[joint_idx].element(i, j, atof((char*)pp->next->ldat.key.buf));
+                        skin_joint->inverse_bind[joint_idx].element(i, j, _llsd_number((char*)pp->next->ldat.key.buf, value_error));
                         idx++;
                     }
                     pp = pp->ysis;
@@ -936,7 +955,7 @@ SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
                     if (pp->next!=NULL) {
                         int i = idx%4 + 1;
                         int j = idx/4 + 1;
-                        double element = atof((char*)pp->next->ldat.key.buf);
+                        double element = _llsd_number((char*)pp->next->ldat.key.buf, value_error);
                         //****************************************
                         if (element>256.0) element = 0.0;
                         //****************************************
@@ -971,6 +990,13 @@ SkinJointData*  jbxl::SkinJointDataFromSkinXML(tXML* skin)
     }
     if (!matrix_ok) {
         PRINT_MESG("JBXL::SkinJointDataFromSkinXML: ERROR: no more memory for the skin matrices. the skin data is invalid.\n");
+    }
+    if (value_error) {
+        // 0.0 で代用した行列で変形しないように，スキンデータを返さない（メッシュはスキン無しで出力される）
+        PRINT_MESG("JBXL::SkinJointDataFromSkinXML: ERROR: invalid number in the skin matrices. the skin data is not used.\n");
+        skin_joint->free();
+        delete skin_joint;
+        return NULL;
     }
 
 /*
@@ -1462,9 +1488,19 @@ Vector<float>*  jbxl::GetLLMeshPositionDomainMaxMin(tXML* xml, int facet, bool m
                 PRINT_MESG("WARNING: GetLLMeshPositionDomainMaxMin: invalid PositionDomain data!\n");
             }
             else {
-                vect[count].x = (float)atof((char*)lpreal->next->ldat.key.buf);
-                vect[count].y = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
-                vect[count].z = (float)atof((char*)lpreal->ysis->ysis->next->ldat.key.buf);
+                // 数値でない値（ロケールに依存しない変換ができない場合を含む），float の範囲外の値は，壊れたデータと同じく
+                // この面をデフォルト値のままにする（NaN や 0.0 を正常な値として使わない）
+                float xyz[3];
+                if (str_to_float_finite((char*)lpreal->next->ldat.key.buf, &xyz[0]) &&
+                    str_to_float_finite((char*)lpreal->ysis->next->ldat.key.buf, &xyz[1]) &&
+                    str_to_float_finite((char*)lpreal->ysis->ysis->next->ldat.key.buf, &xyz[2])) {
+                    vect[count].x = xyz[0];
+                    vect[count].y = xyz[1];
+                    vect[count].z = xyz[2];
+                }
+                else {
+                    PRINT_MESG("WARNING: GetLLMeshPositionDomainMaxMin: invalid number in PositionDomain data!\n");
+                }
             }
         }
         count++;
@@ -1547,14 +1583,20 @@ UVMap<float>*  jbxl::GetLLMeshTexCoordDomainMaxMin(tXML* xml, int facet, bool ma
                 PRINT_MESG("WARNING: GetLLMeshTexCoordDomainMaxMin: invalid TexCoord0Domain data!\n");
             }
             else {
-                float u = (float)atof((char*)lpreal->next->ldat.key.buf);
-                float v = (float)atof((char*)lpreal->ysis->next->ldat.key.buf);
-                if      (u> 1.0e10) u =  1.0;
-                else if (u<-1.0e10) u = -1.0;
-                if      (v> 1.0e10) v =  1.0;
-                else if (v<-1.0e10) v = -1.0;
-                uvmp[count].u = u;
-                uvmp[count].v = v;
+                // 数値でない値（ロケールに依存しない変換ができない場合を含む）は，壊れたデータと同じくこの面をデフォルト値のままにする
+                double du = 0.0, dv = 0.0;
+                if (str_to_double_finite((char*)lpreal->next->ldat.key.buf, &du) &&
+                    str_to_double_finite((char*)lpreal->ysis->next->ldat.key.buf, &dv)) {
+                    if      (du> 1.0e10) du =  1.0;
+                    else if (du<-1.0e10) du = -1.0;
+                    if      (dv> 1.0e10) dv =  1.0;
+                    else if (dv<-1.0e10) dv = -1.0;
+                    uvmp[count].u = (float)du;
+                    uvmp[count].v = (float)dv;
+                }
+                else {
+                    PRINT_MESG("WARNING: GetLLMeshTexCoordDomainMaxMin: invalid number in TexCoord0Domain data!\n");
+                }
             }
         }
         count++;

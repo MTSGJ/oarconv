@@ -6,7 +6,7 @@
 
 @file    PrimMesher.h
 @author  Fumi.Iseki  fumi.hax@gmail.com
-@date    2026/12/17
+@date    2027/01/01
 
 @sa http://opensimulator.org/
 @sa OpenSim/Region/Physics/Meshing/PrimMesher.cs
@@ -103,9 +103,11 @@ public:
     PRIM_ANGLE_ARRAY  angles;
     PRIM_VECTOR_ARRAY normals;
     double iX, iY;
+    bool   interpFirst;     ///< angles の最初の点はカットの端の補間値（単位円の上にない）  by Fumi.Iseki
+    bool   interpLast;      ///< angles の最後の点はカットの端の補間値（単位円の上にない）
 
 public:
-    PrimAngleList(void) { iX = iY = 0.0; }
+    PrimAngleList(void) { iX = iY = 0.0; interpFirst = interpLast = false;}
     virtual ~PrimAngleList(void) {}
 
     void  free(void) { clear();}
@@ -114,6 +116,7 @@ public:
 
 public:
     void  MakeAngles(int sides, double sttAngle, double endAngle);
+    Vector<double> AngleNormal(int i) const;
 
 private:
     static const Vector<double> normals3[4];

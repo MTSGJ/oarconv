@@ -6,7 +6,7 @@
 
 @file    PrimMesher.cpp
 @author  Fumi.Iseki fumi.hax@gmail.com
-@date    2026/12/17
+@date    2027/01/01
 
 @sa http://opensimulator.org/
 @sa OpenSim/Region/Physics/Meshing/PrimMesher.cs
@@ -65,6 +65,7 @@ void  PrimAngleList::clear_data(void)
 {
     angles.clear();
     normals.clear();
+    interpFirst = interpLast = false;
 }
 
 
@@ -154,6 +155,7 @@ void  PrimAngleList::MakeAngles(int sides, double sttAngle, double endAngle)
 {
     angles.clear();
     normals.clear();
+    interpFirst = interpLast = false;
 
     if (sides<1 || endAngle<=sttAngle) return;
 
@@ -184,10 +186,12 @@ void  PrimAngleList::MakeAngles(int sides, double sttAngle, double endAngle)
         // 最初と最後を補間値で置き換える
         if (sttAngle>0.0) {
             angles[0] = InterpolatePoints(sttAngle, angles[0], angles[1]);
+            interpFirst = true;
         }
         if (endAngle<1.0) {
             int lastIndex = (int)angles.size() - 1;
             angles[lastIndex] = InterpolatePoints(endAngle, angles[lastIndex-1], angles[lastIndex]);
+            interpLast = true;
         }
     }
 
@@ -222,6 +226,7 @@ void  PrimAngleList::MakeAngles(int sides, double sttAngle, double endAngle)
             newAngle.X = iX;
             newAngle.Y = iY;
             angles[0] = newAngle;
+            interpFirst = true;
         }
 
         int index = (int)angles.size() - 1;
@@ -232,8 +237,26 @@ void  PrimAngleList::MakeAngles(int sides, double sttAngle, double endAngle)
             newAngle.X = iX;
             newAngle.Y = iY;
             angles[index] = newAngle;
+            interpLast = true;
         }
     }
+}
+
+
+
+/**
+円形 (sides>=5) のプロファイルの点 i の法線 (X, Y, 0)．
+
+カットの端の点は隣の 2点を結ぶ弦の上に補間した点なので単位円の上になく，(X, Y) の長さが 1 より短い．
+この点だけを正規化して方向を保った単位ベクトルにする．単位円の上の点 (表の値，cos/sin で求めた値) は従来どおりそのまま使う
+（正規化による末尾の桁の変化で，planar マッピングの軸の選択 (|n.x|>=0.5) 等が変わらないようにする）．  by Fumi.Iseki
+*/
+Vector<double>  PrimAngleList::AngleNormal(int i) const
+{
+    if (i<0 || i>=(int)angles.size()) return Vector<double>(0.0, 0.0, 0.0);
+    Vector<double> nv(angles[i].X, angles[i].Y, 0.0);
+    if ((i==0 && interpFirst) || (i==(int)angles.size()-1 && interpLast)) nv.normalize();
+    return nv;
 }
 
 
@@ -355,7 +378,7 @@ PrimProfile::PrimProfile(int sides, PrimMeshParam mparam, double hollow, int hol
             hollowCoords.push_back(vert);
             if (calcVertexNormals) {
                 if (hollowSides<5)  hollowNormals.push_back(-hollowAngles.normals[i]);
-                else                hollowNormals.push_back(Vector<double>(-angle.X, -angle.Y, 0.0));
+                else                hollowNormals.push_back(-hollowAngles.AngleNormal(i));     // カットの端の補間した点は正規化する
                 if (hollowSides==4) hollowUs.push_back(angle.angle*hollow*SQROOT_05);
                 else                hollowUs.push_back(angle.angle*hollow);
             }
@@ -375,7 +398,7 @@ PrimProfile::PrimProfile(int sides, PrimMeshParam mparam, double hollow, int hol
         if (calcVertexNormals) {
             outerCoordIndex.push_back((int)coords.size()-1);
             if (sides<5) normals.push_back(angles.normals[i]);
-            else         normals.push_back(Vector<double>(angle.X, angle.Y, 0.0));
+            else         normals.push_back(angles.AngleNormal(i));     // カットの端の補間した点は正規化する  by Fumi.Iseki
             us.push_back(angle.angle);
         }
 
@@ -388,7 +411,7 @@ PrimProfile::PrimProfile(int sides, PrimMeshParam mparam, double hollow, int hol
                 //
                 if (calcVertexNormals) {
                     if (sides<5) hollowNormals.push_back(-angles.normals[i]);
-                    else         hollowNormals.push_back(Vector<double>(-angle.X, -angle.Y, 0.0));
+                    else         hollowNormals.push_back(-angles.AngleNormal(i));
                     hollowUs.push_back(angle.angle*hollow);
                 }
             }
@@ -1265,6 +1288,16 @@ void  PrimMesh::Extrude(int pathType)
                         if ((sides<5 && whichVert<layer.numOuterVertex) || (hollowSides<5 && whichVert>=layer.numOuterVertex)) {
                             primTri1.ComputeTriNormal();
                             primTri2.ComputeTriNormal();
+                            // 同じ四角形の 2つの三角形の一方だけが面積 0 (面の法線が零) の場合は，もう一方の面の法線を使う．
+                            // 両方とも面積 0 の場合 (四角形全体が線分か点に潰れている) は零のまま．  by Fumi.Iseki
+                            bool zero1 = (primTri1.n1.x==0.0 && primTri1.n1.y==0.0 && primTri1.n1.z==0.0);
+                            bool zero2 = (primTri2.n1.x==0.0 && primTri2.n1.y==0.0 && primTri2.n1.z==0.0);
+                            if (zero1 && !zero2) {
+                                primTri1.n1 = primTri1.n2 = primTri1.n3 = primTri2.n1;
+                            }
+                            else if (zero2 && !zero1) {
+                                primTri2.n1 = primTri2.n2 = primTri2.n3 = primTri1.n1;
+                            }
                         }
                         else {
                             primTri1.n1 = normals[trindx1.n1];

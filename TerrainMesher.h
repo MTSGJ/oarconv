@@ -71,7 +71,7 @@ public:
 public:
     bool  Image2Coords(MSGraph<float> grd);
     void  GenerateMeshData(Vector<float> shift, bool autoseabed);
-    void  ComputeTriNormals(void);
+    void  ComputeTriNormals(int gridXs=0, int gridYs=0);
     void  SetupTriArray(Vector<float> shift);
 };
 

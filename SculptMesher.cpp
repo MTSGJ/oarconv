@@ -3,8 +3,8 @@
 
 @file    SculptMesher.cpp
 @author  Fumi.Iseki  iseki@solar-system.tuis.ac.jp
-@version 2.0
-@date    2026/12/17
+@version 2.1
+@date    2027/01/01
 
 @sa http://opensimulator.org/
 @sa http://wiki.secondlife.com/wiki/Sculpted_Prims:_Technical_Explanation
@@ -372,6 +372,27 @@ void  SculptMesh::GenerateMeshData(void)
 }
 
 
+// 継ぎ目の頂点 a，b の法線を，補った頂点 (filled) についてだけやり直す (SculptMesh::ComputeTriNormals())．
+// 片側だけを補った場合は，補っていない側 (元の有効な法線) の値を写す．元の法線が零ベクトル (補えなかった) の場合は何もしない．
+// 両側を補った場合は平均にする．平均が零ベクトル (打ち消し合う) の場合は補った値のままにする．
+static void  _redo_seam_normal(std::vector<Vector<double> >& normals, const std::vector<unsigned char>& filled, int a, int b)
+{
+    if (!filled[a] && !filled[b]) return;
+    if (filled[a] && filled[b]) {
+        Vector<double> normal = normals[a] + normals[b];
+        normal.normalize();
+        if (normal.x==0.0 && normal.y==0.0 && normal.z==0.0) return;
+        normals[a] = normal;
+        normals[b] = normal;
+        return;
+    }
+    int src = filled[a] ? b : a;
+    int dst = filled[a] ? a : b;
+    if (normals[src].x==0.0 && normals[src].y==0.0 && normals[src].z==0.0) return;
+    normals[dst] = normals[src];
+}
+
+
 //
 // 法線の継ぎ目の処理は SL Viewer (LLVolumeFace::createSide()) の sculpt 用の処理と同じ．
 //
@@ -420,6 +441,71 @@ void  SculptMesh::ComputeTriNormals(int xs, int ys)
 
     int nnum = (int)normals.size();
     for (int i=0; i<nnum; i++) normals[i] = normals[i].normalize();
+
+    // 面積 0 の面にしか使われない頂点 (縮退した行や列，極等) の法線は零ベクトルになるので，格子で隣接する頂点の法線から補う．
+    // スカルプトは全体が 1つの滑らかな曲面なので，格子の隣接 (8近傍) を同じスムージング領域として扱う．零でない法線は変更しない
+    if (nnum>0 && (long long)nnum==(long long)xs*(long long)ys) {
+        std::vector<unsigned char> filled;
+        try {
+            filled.assign((size_t)nnum, 0);
+        }
+        catch (...) {
+            PRINT_MESG("SculptMesh::ComputeTriNormals(): ERROR: no more memory. zero normals are not restored.\n");
+            return;
+        }
+        for (int i=0; i<nnum; i++) {
+            if (normals[i].x==0.0 && normals[i].y==0.0 && normals[i].z==0.0) filled[i] = 1;
+        }
+        int invalid = 0;
+        int remain = FillZeroGridNormals(normals, xs, ys, 0, &invalid);
+        if (remain<0) {         // 作業領域の確保の失敗 (法線は変更されていない)
+            PRINT_MESG("SculptMesh::ComputeTriNormals(): ERROR: failed to restore zero normals (no more memory).\n");
+            return;
+        }
+        if (remain>0) {
+            DEBUG_MODE PRINT_MESG("SculptMesh::ComputeTriNormals(): %d normals could not be restored.\n", remain);
+        }
+        if (invalid>0) {
+            PRINT_MESG("SculptMesh::ComputeTriNormals(): WARNING: %d normals are not finite.\n", invalid);
+        }
+        for (int i=0; i<nnum; i++) {    // 補えなかった頂点は対象外
+            if (filled[i] && normals[i].x==0.0 && normals[i].y==0.0 && normals[i].z==0.0) filled[i] = 0;
+        }
+        // 補った頂点についてだけ，上と同じ継ぎ目と極の処理をやり直す (継ぎ目の両側の法線を一致させる)．
+        // 継ぎ目の片側だけを補った場合は，補っていない側 (元の有効な法線) の値を写す (元の法線は変更しない)．
+        // 両側を補った場合，及び極は平均にする．平均が零ベクトルになる (打ち消し合う) 場合は補った値のままにする (再び零にしない)．
+        if (type==SCULPT_TYPE_SPHERE) {
+            int rows[2] = {0, ys-1};
+            for (int k=0; k<2; k++) {
+                int jj = rows[k]*xs;
+                bool fill = false, valid = false;
+                for (int i=0; i<xs; i++) {
+                    if (filled[jj+i]) fill = true;
+                    else if (normals[jj+i].x!=0.0 || normals[jj+i].y!=0.0 || normals[jj+i].z!=0.0) valid = true;
+                }
+                if (!fill || valid) continue;   // 極の行に元の有効な法線がある場合は，元の処理で既に平均にしている
+                Vector<double> average(0.0, 0.0, 0.0);
+                for (int i=0; i<xs; i++) average = average + normals[jj+i];
+                average.normalize();
+                if (average.x==0.0 && average.y==0.0 && average.z==0.0) continue;
+                for (int i=0; i<xs; i++) {
+                    if (filled[jj+i]) normals[jj+i] = average;
+                }
+            }
+        }
+        if (type==SCULPT_TYPE_SPHERE || type==SCULPT_TYPE_TORUS || type==SCULPT_TYPE_CYLINDER) {
+            for (int j=0; j<ys; j++) {
+                int jj = j*xs;
+                _redo_seam_normal(normals, filled, jj, xs-1+jj);
+            }
+        }
+        if (type==SCULPT_TYPE_TORUS) {
+            int last = (ys-1)*xs;
+            for (int i=0; i<xs; i++) {
+                _redo_seam_normal(normals, filled, i, last+i);
+            }
+        }
+    }
 
     return;
 }
